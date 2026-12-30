@@ -38,6 +38,21 @@ if (!(Test-Path $vcpkg)) {
     Invoke-Checked (Join-Path $env:VCPKG_ROOT 'bootstrap-vcpkg.bat') @('-disableMetrics')
 }
 Invoke-Checked $vcpkg @('install','glfw3:x64-windows','imgui[glfw-binding,dx12-binding,win32-binding]:x64-windows','--disable-metrics','--recurse')
+# Dear ImGui >=1.90.9 renamed tab colors; recent builds removed obsolete aliases.
+# Use the installed header to keep compatibility with older dependency versions.
+$imguiHeader = Join-Path $env:VCPKG_ROOT 'installed\x64-windows\include\imgui.h'
+$imguiSource = Join-Path $src 'src\ui\imgui_overlay.cpp'
+if ((Test-Path $imguiHeader) -and (Test-Path $imguiSource)) {
+    $header = [System.IO.File]::ReadAllText($imguiHeader)
+    if ($header -match '\bImGuiCol_TabSelected\b' -and $header -match '\bImGuiCol_TabDimmedSelected\b' -and $header -match '\bImGuiCol_TabDimmed\b') {
+        $old = [System.IO.File]::ReadAllText($imguiSource)
+        $new = $old.Replace('ImGuiCol_TabUnfocusedActive','ImGuiCol_TabDimmedSelected').Replace('ImGuiCol_TabUnfocused','ImGuiCol_TabDimmed').Replace('ImGuiCol_TabActive','ImGuiCol_TabSelected')
+        if ($new -ne $old) {
+            [System.IO.File]::WriteAllText($imguiSource,$new,[System.Text.UTF8Encoding]::new($false))
+            Write-Host 'Compatibility: migrated renamed ImGui tab colors.'
+        }
+    }
+}
 # Isolated Python environment for build tooling, never needed in the final package.
 $venv = Join-Path $WorkDir 'venv'
 if (!(Test-Path (Join-Path $venv 'Scripts\python.exe'))) {
