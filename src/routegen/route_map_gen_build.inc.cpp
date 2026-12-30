@@ -2068,6 +2068,10 @@ void Gen::place_stops() {
             for (; ks < c.step; ++ks)
                 if (usable(ks)) run += net.edges[static_cast<std::size_t>(r.steps[ks].edge)].length;
             c.s = (std::clamp)(c.s, (std::min)(13.0, e.length * 0.6), (std::max)(e.length - 3.0, e.length * 0.6));
+            { // no stops on the motorway: the A11/A12 and its caselli are scenery only, buses do not stop there
+                const std::string hw = tag(e.tags, "highway");
+                if (hw == "motorway" || hw == "motorway_link") continue;
+            }
             const V2d here = laid(st, c.s).first;
             if (run + c.s - last < (r.crossing ? 25 : 60) && len(here - was) < (r.crossing ? 25 : 60)) continue;
             last = run + c.s;
