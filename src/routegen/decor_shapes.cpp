@@ -1231,6 +1231,23 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         block(m, P(3.4, -1.1, 0), d, 0.22, 0.22, at.z + 1.34, kRed);
         round(m, P(3.4, -1.1, 1.38), 0.17, 0.17, at.z + 1.72, 8, kSand);
         block(m, P(3.15, -0.75, 1.05), d, 0.28, 0.04, at.z + 1.25, kWhite);
+    } else if (k.kind == "stallibianchi") { // free white stalls: no parcometro, just the white lines
+        for (int i = 0; i < 8; ++i) {
+            const double y = -17.5 + i * 5.0;
+            quad(m, P(-2.4, y, 0.06), P(2.4, y, 0.06), P(2.4, y + 4.6, 0.06), P(-2.4, y + 4.6, 0.06), kDark);
+            for (const double x : {-2.4, 2.4}) quad(m, P(x - 0.09, y, 0.1), P(x + 0.09, y, 0.1), P(x + 0.09, y + 4.6, 0.1), P(x - 0.09, y + 4.6, 0.1), kWhite);
+            quad(m, P(-2.4, y, 0.1), P(2.4, y, 0.1), P(2.4, y + 0.18, 0.1), P(-2.4, y + 0.18, 0.1), kWhite);
+            if (i % 4 != 3) {
+                const Paint paint = i % 4 == 0 ? kSteel : i % 4 == 1 ? kGreen : kWhite;
+                block(m, P(0, y + 2.3, 0.3), d, 4.1, 0.85, at.z + 0.98, paint);
+                block(m, P(0, y + 2.15, 0.98), d, 2.0, 0.78, at.z + 1.48, kGlass);
+                for (const double wy : {y + 0.9, y + 3.7})
+                    for (const int s : {-1, 1}) round(m, P(s * 0.82, wy, 0.32), 0.32, 0.32, at.z + 0.38, 8, kBlack);
+            }
+        }
+        round(m, P(3.4, -9, 0), 0.07, 0.07, at.z + 3.1, 6, kSteel); // plain P sign, no zone band
+        block(m, P(3.4, -9, 2.15), d, 0.95, 0.07, at.z + 3.1, kBlue);
+        block(m, P(3.4, -9.06, 2.42), d, 0.55, 0.04, at.z + 2.95, kWhite);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));

@@ -800,6 +800,19 @@ void Gen::plan_decor() {
         }
         if (placed) log::info("routegen: Mover paid parking rows: " + std::to_string(placed));
     }
+    { // free white stalls on the ordinary streets
+        int placed = 0;
+        for (const auto& e : net.edges) {
+            if (e.inner || e.pieces.empty() || e.length < 140 || placed >= 10) continue;
+            const std::string hw = tag(e.tags, "highway");
+            if (hw != "residential" && hw != "unclassified" && hw != "tertiary") continue;
+            if (hash_of(e.way + 31) % 5 != 0) continue;
+            const Spot m = spot(e, e.length * 0.5);
+            const V2d p = m.p - right_of(m.d) * (e.cls.road_half() + 3.2);
+            if (tile_order.count(tile_at(p))) add("stallibianchi", 7, 42, 0, p, m.d), ++placed;
+        }
+        if (placed) log::info("routegen: free white parking rows: " + std::to_string(placed));
+    }
     std::map<TileKey, std::vector<Seen>> far_marks;
     const auto free_for = [&](const Seen& s) {
         if (s.m.kind == "spire" || s.m.kind == "dome" || s.m.kind == "minaret" || s.m.kind == "canopy" || s.m.kind == "arch" || s.m.kind == "ship" || s.m.kind == "boatload" || s.m.kind == "truck" || s.m.kind == "waste" || s.m.kind == "festa" || s.m.kind == "roadwork" || s.m.kind == "crossing" || s.m.kind == "market" || s.m.kind == "beach" ||
@@ -809,7 +822,7 @@ void Gen::plan_decor() {
                s.m.kind == "station" || s.m.kind == "parkride" || s.m.kind == "ztl" || s.m.kind == "roundabout" || s.m.kind == "people" ||
                s.m.kind == "volunteers" || s.m.kind == "catenary" || s.m.kind == "eboard" || s.m.kind == "carro" || s.m.kind == "lago" ||
                s.m.kind == "sagra" || s.m.kind == "casello" || s.m.kind == "porto" || s.m.kind == "aeroporto" ||
-               s.m.kind == "stalliblu")
+               s.m.kind == "stalliblu" || s.m.kind == "stallibianchi")
             return true;
         const double foot = s.m.kind == "portcrane" ? 13 : s.m.kind == "pylon" ? s.m.high * 0.09 : s.m.kind == "wheel" ? 5 : s.m.size > 0 ? s.m.size / 2 : (std::max)(0.8, s.m.high * 0.07);
         return road_gap(s.p) > foot + 0.4 && area_at(s.p, s.m.kind == "chimney" || s.m.kind == "silo" || s.m.kind == "tank" || s.m.kind == "watertower" || s.m.kind == "lighthouse" || s.m.kind == "obelisk" ? 0u : 0x1u) < 0;
