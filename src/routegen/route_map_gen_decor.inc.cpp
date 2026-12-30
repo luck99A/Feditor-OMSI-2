@@ -569,7 +569,7 @@ void Gen::plan_decor() {
         }
         // dynamic depots: parked buses, wash and fuel beside the depot stop
         for (const auto& s : stops)
-            if (s.depot && tile_order.count(tile_at(s.p))) add("depotbus", 5, 24, 0, s.p + V2d{14, 0}, {0, 1}), ++placed;
+            if (s.depot && tile_order.count(tile_at(s.p))) add("depotbus", 5, 24, opt.trolley_tram ? 1 : 0, s.p + V2d{14, 0}, {0, 1}), ++placed;
         // a broken AI bus now and then, tow truck and replacement behind it
         for (const auto& s : stops) {
             if (s.depot || s.edge < 0 || hash_of(s.id) % 37 != 5) continue;

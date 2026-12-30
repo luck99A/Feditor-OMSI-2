@@ -595,6 +595,26 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             block(m, P(9.5, -8, 0.1), d, 3.2, 2.2, at.z + 4.2, kSteel); // workshop
             block(m, P(9.5, -8, 0.6), d, 2.9, 2.05, at.z + 3.6, kDark); // door open, one inside being maintained
             bus(9.5, -8, kYellow, true);
+            if (k.size2 > 0) { // trolleybus depot: wires over every parking row, into the wash and the workshop
+                for (const double x : {-4.2, 0.0, 4.2, 9.5}) {
+                    for (const int s : {-1, 1}) {
+                        bar(m, P(x + s * 0.65, -17, 5.9), P(x + s * 0.65, 17, 5.9), 0.045, kDark);
+                        bar(m, P(x + s * 0.65, -17, 6.55), P(x + s * 0.65, 17, 6.55), 0.03, kDark);
+                    }
+                    for (const double y : {-15.0, -8.0, 0.0, 8.0, 15.0}) {
+                        bar(m, P(x - 0.65, y, 5.9), P(x - 0.65, y, 6.55), 0.02, kDark);
+                        bar(m, P(x + 0.65, y, 5.9), P(x + 0.65, y, 6.55), 0.02, kDark);
+                    }
+                }
+                for (const double y : {-15.0, 0.0, 15.0}) { // span wires and poles across the yard
+                    bar(m, P(-8.5, y, 7.05), P(13.5, y, 7.05), 0.035, kDark);
+                    for (const double x : {-8.5, 13.5}) round(m, P(x, y, 0), 0.14, 0.11, at.z + 7.2, 8, kSteel);
+                }
+                for (const double x : {-4.2, 0.0, 4.2}) // trolley poles up on the parked buses, shoes on the wires
+                    for (const int s : {-1, 1}) bar(m, P(x + s * 0.45, -4.6, 3.2), P(x + s * 0.65, -8.6, 5.88), 0.05, kDark);
+                block(m, P(-8.5, 12, 0.1), d, 1.4, 1.0, at.z + 2.6, kGreen); // substation cabinet feeding the wires
+                block(m, P(-8.5, 12, 2.6), d, 1.5, 1.1, at.z + 2.85, kDark);
+            }
         } else if (k.kind == "ambulance") {
             block(m, P(0, 0, 0.45), d, 3.1, 1.12, at.z + 2.75, kWhite);
             block(m, P(0, 3.25, 0.65), d, 0.75, 1.05, at.z + 2.2, kWhite);
