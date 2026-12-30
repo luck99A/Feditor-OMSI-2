@@ -934,6 +934,21 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             bar(m, P(s * 0.72, -19, 0.04), P(s * 0.72, 19, 0.04), 0.09, kSteel); // tram rails in the road
         }
         quad(m, P(-1.15, -19, 0.02), P(1.15, -19, 0.02), P(1.15, 19, 0.02), P(-1.15, 19, 0.02), kConcrete); // track slab
+    } else if (k.kind == "eboard") { // electronic departure board at the main stops
+        for (const int s : {-1, 1}) round(m, P(s * 1.05, 0, 0), 0.09, 0.07, at.z + 3.5, 8, kSteel);
+        block(m, P(0, 0, 1.55), d, 1.95, 0.16, at.z + 3.55, kDark); // cabinet
+        block(m, P(0, -0.1, 1.7), d, 1.8, 0.05, at.z + 3.4, kBlack); // screen
+        for (int row = 0; row < 4; ++row) { // departure lines: line number, destination, minutes
+            const double z = 3.12 - row * 0.38;
+            block(m, P(-0.68, -0.14, z), d, 0.22, 0.03, at.z + z + 0.2, kOrange);
+            block(m, P(0.05, -0.14, z), d, 0.75, 0.03, at.z + z + 0.2, kYellow);
+            block(m, P(0.72, -0.14, z), d, 0.2, 0.03, at.z + z + 0.2, row == 0 ? kGreen : kOrange);
+        }
+        block(m, P(0, -0.1, 3.42), d, 1.8, 0.05, at.z + 3.68, kBlue); // header band with the clock
+        round(m, P(0.68, -0.16, 3.48), 0.13, 0.13, at.z + 3.62, 12, kWhite);
+        block(m, P(0, 0, 3.62), d, 0.25, 0.5, at.z + 3.95, kDark); // solar panel on top
+        block(m, P(-1.55, 0, 0.55), d, 0.1, 0.55, at.z + 2.6, kBlue); // stop flag beside it
+        round(m, P(-1.55, 0, 0), 0.07, 0.06, at.z + 2.7, 6, kSteel);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
