@@ -2256,6 +2256,7 @@
 {"Transform OK", "Transformación OK", "Transform OK"},
 {"Transform cancelado", "Transformación cancelada", "Transform cancelled"},
 {"Transform desde camara", "Transform desde camara", "Transform from camera"},
+{"Trenes de verdad circulando por las vías del mapa, con horario propio en los dos sentidos.", "Trenes de verdad circulando por las vías del mapa, con horario propio en los dos sentidos.", "Real trains running on the map's tracks, with their own timetable in both directions."},
 {"Trip", "Viaje", "Trip"},
 {"Trip (type 1) created: ", "Viaje (tipo 1) creado: ", "Trip (type 1) created: "},
 {"Trip (type 2) created: ", "Viaje (tipo 2) creado: ", "Trip (type 2) created: "},

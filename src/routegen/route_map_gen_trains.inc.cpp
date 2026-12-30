@@ -14,6 +14,23 @@ double Gen::rail_speed(const Rail& r, std::size_t i) const {
 }
 
 void Gen::write_trains(tt::TimeTableData& d, std::set<std::string>& names, const std::unordered_map<std::int32_t, int>& first_path) {
+    if (opt.auto_area && (opt.train.empty() || opt.tram.empty()) && !tracks.empty()) {
+        // real trains passing, without choosing: the first train/tram installed in OMSI is put on the rails
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(opt.omsi_root / "Vehicles", ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            std::string name = path_utf8(it->path().filename());
+            for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const std::string rel = path_utf8(fs::relative(it->path(), opt.omsi_root, ec));
+            if (opt.train.empty() && name.ends_with(".zug")) opt.train = rel;
+            else if (opt.tram.empty() && name.ends_with(".bus") &&
+                     (name.find("tram") != std::string::npos || name.find("tranvia") != std::string::npos))
+                opt.tram = rel;
+            if (!opt.train.empty() && !opt.tram.empty()) break;
+        }
+        if (!opt.train.empty() || !opt.tram.empty())
+            job.note(tr_lit("Trenes de verdad circulando por las vías del mapa, con horario propio en los dos sentidos."));
+    }
     const bool any_train = !opt.train.empty(), any_tram = !opt.tram.empty();
     if (!any_train && !any_tram) return;
     struct End {
