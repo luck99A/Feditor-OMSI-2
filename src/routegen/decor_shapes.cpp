@@ -1248,6 +1248,44 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         round(m, P(3.4, -9, 0), 0.07, 0.07, at.z + 3.1, 6, kSteel); // plain P sign, no zone band
         block(m, P(3.4, -9, 2.15), d, 0.95, 0.07, at.z + 3.1, kBlue);
         block(m, P(3.4, -9.06, 2.42), d, 0.55, 0.04, at.z + 2.95, kWhite);
+    } else if (k.kind == "stalligialli") { // yellow reserved stalls: disabled and law enforcement
+        const auto stall = [&](double y, Paint line) {
+            quad(m, P(-2.6, y, 0.06), P(2.6, y, 0.06), P(2.6, y + 5.2, 0.06), P(-2.6, y + 5.2, 0.06), kDark);
+            for (const double x : {-2.6, 2.6}) quad(m, P(x - 0.11, y, 0.1), P(x + 0.11, y, 0.1), P(x + 0.11, y + 5.2, 0.1), P(x - 0.11, y + 5.2, 0.1), line);
+            quad(m, P(-2.6, y, 0.1), P(2.6, y, 0.1), P(2.6, y + 0.22, 0.1), P(-2.6, y + 0.22, 0.1), line);
+            quad(m, P(-2.6, y + 4.98, 0.1), P(2.6, y + 4.98, 0.1), P(2.6, y + 5.2, 0.1), P(-2.6, y + 5.2, 0.1), line);
+            for (int i = 0; i < 4; ++i) // yellow hatching at the side
+                quad(m, P(2.75, y + 0.4 + i * 1.25, 0.09), P(3.55, y + 1.05 + i * 1.25, 0.09), P(3.55, y + 1.35 + i * 1.25, 0.09), P(2.75, y + 0.7 + i * 1.25, 0.09), kYellow);
+        };
+        // disabled stall: blue square with white wheelchair symbol painted on the ground
+        stall(-11, kYellow);
+        quad(m, P(-1.15, -8.6, 0.11), P(1.15, -8.6, 0.11), P(1.15, -6.3, 0.11), P(-1.15, -6.3, 0.11), kBlue);
+        round(m, P(-0.25, -7.15, 0.13), 0.62, 0.62, at.z + 0.16, 14, kWhite); // wheel
+        round(m, P(-0.25, -7.15, 0.17), 0.42, 0.42, at.z + 0.19, 14, kBlue);
+        quad(m, P(-0.32, -7.5, 0.13), P(-0.05, -7.5, 0.13), P(0.35, -6.55, 0.13), P(0.1, -6.55, 0.13), kWhite); // back and leg
+        round(m, P(0.05, -6.45, 0.13), 0.24, 0.24, at.z + 0.16, 10, kWhite); // head
+        block(m, P(0, -9.9, 0.3), d, 3.9, 0.85, at.z + 0.98, kSteel); // car with disabled badge
+        block(m, P(0, -10.05, 0.98), d, 1.9, 0.78, at.z + 1.48, kGlass);
+        block(m, P(0.55, -9.0, 1.05), d, 0.42, 0.05, at.z + 1.42, kBlue);
+        // law-enforcement stall: police car, blue with white stripe and light bar
+        stall(-4.5, kYellow);
+        block(m, P(0, -2.0, 0.3), d, 4.3, 0.88, at.z + 1.0, kBlue);
+        block(m, P(0, -2.0, 0.62), d, 4.32, 0.9, at.z + 0.86, kWhite);
+        block(m, P(0, -2.15, 1.0), d, 2.1, 0.8, at.z + 1.52, kGlass);
+        block(m, P(0, -2.15, 1.54), d, 0.5, 1.15, at.z + 1.78, kDark); // light bar
+        block(m, P(-0.42, -2.15, 1.56), d, 0.46, 0.5, at.z + 1.76, kBlue);
+        block(m, P(0.42, -2.15, 1.56), d, 0.46, 0.5, at.z + 1.76, kRed);
+        for (const double wy : {-3.5, -0.5})
+            for (const int s : {-1, 1}) round(m, P(s * 0.85, wy, 0.33), 0.33, 0.33, at.z + 0.39, 8, kBlack);
+        // second reserved stall empty, with the upright signs
+        stall(2.0, kYellow);
+        round(m, P(3.6, -8.5, 0), 0.07, 0.07, at.z + 3.1, 6, kSteel);
+        block(m, P(3.6, -8.5, 2.15), d, 0.95, 0.07, at.z + 3.1, kBlue); // disabled sign
+        block(m, P(3.6, -8.56, 2.4), d, 0.55, 0.04, at.z + 2.95, kWhite);
+        round(m, P(3.6, -1.8, 0), 0.07, 0.07, at.z + 3.1, 6, kSteel);
+        block(m, P(3.6, -1.8, 2.15), d, 0.95, 0.07, at.z + 3.1, kWhite); // reserved sign
+        block(m, P(3.6, -1.86, 2.55), d, 0.7, 0.04, at.z + 2.8, kBlue);
+        block(m, P(3.6, -1.86, 2.25), d, 0.7, 0.04, at.z + 2.45, kRed);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
