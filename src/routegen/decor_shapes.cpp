@@ -1089,6 +1089,36 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
                      j % 3 ? kRed : kGreen);
             }
         }
+    } else if (k.kind == "casello") { // A11/A12 toll station: lanes, booths, Telepass, barriers, canopy
+        quad(m, P(-13, -16, 0.05), P(13, -16, 0.05), P(13, 16, 0.05), P(-13, 16, 0.05), kConcrete);
+        for (int lane = 0; lane < 5; ++lane) {
+            const double x = -9.6 + lane * 4.8;
+            quad(m, P(x - 1.7, -16, 0.08), P(x + 1.7, -16, 0.08), P(x + 1.7, 16, 0.08), P(x - 1.7, 16, 0.08), kDark);
+            for (const int s : {-1, 1}) quad(m, P(x + s * 1.55, -16, 0.11), P(x + s * 1.7, -16, 0.11), P(x + s * 1.7, 16, 0.11), P(x + s * 1.55, 16, 0.11), kWhite);
+            if (lane < 4) { // booth between lanes
+                block(m, P(x + 2.4, 0, 0.25), d, 3.6, 0.85, at.z + 2.9, kWhite);
+                block(m, P(x + 2.4, 0, 1.5), d, 3.2, 0.87, at.z + 2.55, kGlass);
+                block(m, P(x + 2.4, 0, 2.9), d, 3.9, 1.05, at.z + 3.25, kBlue);
+            }
+            const bool telepass = lane == 0 || lane == 4;
+            bar(m, P(x - 1.7, 5.5, 1.0), P(x + (telepass ? 1.7 : 0.4), 5.5, telepass ? 4.6 : 1.0), 0.09, telepass ? kGreen : kRed); // barrier, up for Telepass
+            round(m, P(x, -6, 0), 0.09, 0.07, at.z + 5.4, 6, kSteel); // lane sign pole
+            block(m, P(x, -6, 4.35), d, 1.5, 0.08, at.z + 5.45, telepass ? kYellow : kBlue);
+            if (telepass) block(m, P(x, -6.08, 4.7), d, 1.1, 0.04, at.z + 5.1, kBlack); // TELEPASS band
+            for (int i = 0; i < 4; ++i) round(m, P(x - 1.9, -13 + i * 3.2, 0), 0.3, 0.05, at.z + 0.72, 8, kOrange); // cones
+        }
+        for (const int s : {-1, 1}) for (const double y : {-7.0, 7.0}) round(m, P(s * 12.4, y, 0), 0.22, 0.18, at.z + 7.6, 8, kSteel);
+        block(m, P(0, 0, 7.35), d, 15, 13.2, at.z + 7.95, kBlue); // great canopy
+        block(m, P(0, -7.6, 6.4), d, 1.05, 12.8, at.z + 7.4, kGreen); // motorway sign band
+        block(m, P(-6, -7.68, 6.65), d, 0.62, 1.7, at.z + 7.15, kWhite);
+        block(m, P(6, -7.68, 6.65), d, 0.62, 1.7, at.z + 7.15, kWhite);
+        // a car and a truck paying, one leaving
+        block(m, P(-4.8, -1, 0.35), d, 2.05, 0.88, at.z + 1.02, kRed);
+        block(m, P(-4.8, -1.15, 1.02), d, 1.05, 0.8, at.z + 1.52, kGlass);
+        block(m, P(4.8, 1, 0.5), d, 2.2, 1.15, at.z + 3.2, kWhite);
+        block(m, P(4.8, 4.2, 0.65), d, 1.0, 1.1, at.z + 2.7, kBlue);
+        block(m, P(-9.6, 10, 0.35), d, 2.05, 0.88, at.z + 1.02, kSteel);
+        block(m, P(-9.6, 9.85, 1.02), d, 1.05, 0.8, at.z + 1.52, kGlass);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
