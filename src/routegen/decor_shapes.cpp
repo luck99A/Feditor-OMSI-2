@@ -584,10 +584,34 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             for (const int s : {-1, 1}) block(m, P(s * 2.1, 11.5, 0), d, 0.35, 0.35, at.z + 4.6, kSteel);
             block(m, P(0, 11.5, 4.35), d, 0.4, 2.45, at.z + 4.85, kBlue); // wash gantry
             for (const int s : {-1, 1}) block(m, P(s * 1.75, 11.5, 0.4), d, 0.28, 0.28, at.z + 4.35, kGreen);
+            // fuel island: diesel, CNG, hydrogen and electric, each with its pump and sign
             block(m, P(7.6, 8, 0.1), d, 0.55, 0.45, at.z + 1.55, kRed); // diesel pump
             block(m, P(7.6, 8, 1.55), d, 0.5, 0.4, at.z + 1.95, kWhite);
-            round(m, P(10.6, 8, 1.1), 1.15, 1.15, at.z + 2.3, 12, kGreen); // methane tank
-            block(m, P(10.6, 8, 0.1), d, 1.3, 1.3, at.z + 1.15, kConcrete);
+            bar(m, P(7.6, 8.45, 1.2), P(6.9, 8.45, 0.7), 0.06, kBlack); // hose
+            block(m, P(7.6, 11.5, 0.1), d, 0.55, 0.45, at.z + 1.55, kGreen); // CNG pump
+            block(m, P(7.6, 11.5, 1.55), d, 0.5, 0.4, at.z + 1.95, kWhite);
+            bar(m, P(7.6, 11.95, 1.2), P(6.9, 11.95, 0.7), 0.06, kBlack);
+            round(m, P(10.6, 11.5, 1.1), 1.15, 1.15, at.z + 2.3, 12, kGreen); // methane tank
+            block(m, P(10.6, 11.5, 0.1), d, 1.3, 1.3, at.z + 1.15, kConcrete);
+            block(m, P(7.6, 15, 0.1), d, 0.55, 0.45, at.z + 1.55, kBlue); // hydrogen pump
+            block(m, P(7.6, 15, 1.55), d, 0.5, 0.4, at.z + 1.95, kWhite);
+            bar(m, P(7.6, 15.45, 1.2), P(6.9, 15.45, 0.7), 0.06, kBlack);
+            for (int i = 0; i < 3; ++i) round(m, P(10.2 + i * 0.85, 15, 0.1), 0.38, 0.38, at.z + 3.4, 10, kBlue); // hydrogen bottles
+            block(m, P(9.4, 15, 3.45), d, 1.6, 0.5, at.z + 3.75, kSteel);
+            for (const auto& [y, paint] : {std::pair<double, Paint>{8, kRed}, {11.5, kGreen}, {15, kBlue}}) {
+                round(m, P(8.6, y, 0), 0.08, 0.06, at.z + 3.4, 6, kSteel); // sign pole
+                block(m, P(8.6, y, 2.6), d, 0.85, 0.08, at.z + 3.45, paint);
+            }
+            // wash hall inside the depot: building, big brushes, a bus going through, foam
+            block(m, P(-11.5, 0, 0.1), d, 13, 3.2, at.z + 5.6, kConcrete);
+            block(m, P(-11.5, 0, 5.6), d, 13.4, 3.6, at.z + 6.3, kBlue);
+            block(m, P(-8.15, 0, 0.3), d, 10.5, 0.14, at.z + 4.9, kDark); // open front
+            for (const double y : {-6.5, 0.0, 6.5}) {
+                round(m, P(-9.6, y, 0.2), 0.85, 0.85, at.z + 4.4, 12, kBlue);  // rotating brushes
+                round(m, P(-9.6, y, 0.2), 0.55, 0.55, at.z + 4.4, 10, kWhite);
+            }
+            bus(-11.5, 0, col(kBlue), false); // the bus inside being washed
+            for (int i = 0; i < 8; ++i) round(m, P(-8.6, -7 + i * 2.0, 0.12), 0.5, 0.5, at.z + 0.3, 8, kWhite); // foam on the floor
             for (int i = 0; i < 3; ++i) { // electric chargers, cable plugged into the bus
                 block(m, P(-7.8, -8 + i * 8.0, 0.1), d, 0.45, 0.35, at.z + 1.7, kBlue);
                 bar(m, P(-7.8, -8 + i * 8.0, 1.5), P(-6.2, -8 + i * 8.0, 1.2), 0.07, kBlack);
