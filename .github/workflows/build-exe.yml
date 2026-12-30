@@ -1,0 +1,25 @@
+name: Build Feditor exe
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install vcpkg packages
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install glfw3:x64-windows imgui:x64-windows
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+      - name: Build
+        shell: cmd
+        run: build.bat
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: Feditor-exe
+          path: build/Release
