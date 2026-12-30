@@ -1476,6 +1476,44 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             round(m, P(-4.5 + s * 1.7, -6, 8.75), 0.3, 0.12, at.z + 9.15, 8, kDark);
             round(m, P(-4.5, -6 + s * 1.7, 8.75), 0.3, 0.12, at.z + 9.15, 8, kDark);
         }
+    } else if (k.kind == "lungomare") { // Viareggio seafront avenue from Luciano's photo
+        for (int i = 0; i < 7; ++i) { // zebra crossing across the avenue
+            const double y = -4.2 + i * 1.4;
+            quad(m, P(-11, y, 0.06), P(11, y, 0.06), P(11, y + 0.75, 0.06), P(-11, y + 0.75, 0.06), kWhite);
+        }
+        for (const int side : {-1, 1}) {
+            for (int i = 0; i < 5; ++i) { // palm rows both sides, going far
+                const double y = -28 + i * 14.0, x = side * 13.5;
+                bar(m, P(x, y, 0), P(x + side * 0.4, y, 10.5), 0.24, kWood);
+                for (int j = 0; j < 9; ++j) {
+                    const double a = j * 0.698;
+                    bar(m, P(x + side * 0.4, y, 10.5), P(x + side * 0.4 + 2.9 * std::cos(a), y + 2.9 * std::sin(a), 9.5), 0.1, kGreen);
+                }
+            }
+            for (int i = 0; i < 3; ++i) { // ornate lamp posts
+                const double y = -21 + i * 21.0, x = side * 12.2;
+                round(m, P(x, y, 0), 0.11, 0.08, at.z + 8.6, 8, kDark);
+                for (const int s : {-1, 1}) {
+                    bar(m, P(x, y, 8.3), P(x + s * 1.6, y, 8.9), 0.06, kDark);
+                    round(m, P(x + s * 1.6, y, 8.55), 0.28, 0.12, at.z + 8.95, 8, kDark);
+                }
+            }
+        }
+        // liberty frontage on the inland side
+        block(m, P(-19, -14, 0.1), d, 26, 7, at.z + 10.5, kSand);
+        block(m, P(-19, -14, 10.5), d, 27, 7.8, at.z + 11.3, kRed);
+        for (int i = 0; i < 6; ++i) {
+            block(m, P(-15.42, -24 + i * 4.1, 6.2), d, 2.4, 0.12, at.z + 9.4, kGlass);
+            round(m, P(-15.42, -24 + i * 4.1, 9.4), 1.2, 0.12, at.z + 10.0, 10, kGlass);
+            block(m, P(-15.42, -24 + i * 4.1, 0.5), d, 2.8, 0.14, at.z + 4.4, kDark);
+            block(m, P(-15.3, -24 + i * 4.1, 4.5), d, 3.0, 0.5, at.z + 5.0, kWhite); // shop awnings
+        }
+        // blue AT bus waiting at the stop on the sea side
+        block(m, P(9.2, 16, 0.35), d, 11.5, 1.28, at.z + 3.05, kBlue);
+        block(m, P(9.2, 16, 1.65), d, 10.6, 1.3, at.z + 2.65, kGlass);
+        block(m, P(9.2, 16, 0.55), d, 11.52, 1.3, at.z + 1.05, kWhite);
+        for (const double wy : {12.2, 19.4})
+            for (const int s : {-1, 1}) round(m, P(9.2 + s * 1.28, wy, 0.5), 0.5, 0.5, at.z + 0.56, 10, kBlack);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
