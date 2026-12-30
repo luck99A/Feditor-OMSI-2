@@ -674,15 +674,43 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             wood(m, P(5.2, -2.6, 0), 2.6, 8.5, 7);
             for (int i = 0; i < 5; ++i) cone(-2.4, -7 + i * 3.2);
             block(m, P(-3.6, 3.6, 0.1), d, 1.7, 1.4, at.z + 1.0, kGreen); // cut branches
-        } else if (k.kind == "tow") { // broken AI bus, tow truck, replacement bus behind
-            bus(0, 6.5, col(kBlue), true);
-            block(m, P(0, -2.2, 0.5), d, 1.15, 1.2, at.z + 3.0, kYellow);
-            block(m, P(0, -1.35, 1.95), d, 0.32, 1.08, at.z + 2.9, kGlass);
-            block(m, P(0, -5.2, 0.7), d, 1.9, 1.15, at.z + 1.6, kDark);
-            bar(m, P(0, -4.6, 1.6), P(0, -6.8, 3.6), 0.2, kYellow), bar(m, P(0, -6.8, 3.6), P(0, -7.6, 1.2), 0.07, kDark);
-            for (const double y : {-2.3, -5.6})
+        } else if (k.kind == "tow") { // broken bus: the mechanic's van, the mechanics at work, the tow truck with its bar
+            bus(0, 2.0, col(kBlue), true); // broken, engine cover open at the back, warning cone out
+            // the "vacca": tow truck ahead of the bus, rigid tow bar hooked to its front
+            block(m, P(0, 15.5, 0.5), d, 1.15, 1.2, at.z + 3.0, kYellow); // cab
+            block(m, P(0, 16.35, 1.95), d, 0.32, 1.08, at.z + 2.9, kGlass);
+            block(m, P(0, 12.6, 0.7), d, 1.9, 1.15, at.z + 1.6, kDark); // bed
+            bar(m, P(0, 13.2, 1.6), P(0, 11.0, 3.6), 0.2, kYellow);      // crane arm
+            bar(m, P(0, 11.0, 3.6), P(0, 10.2, 1.1), 0.07, kDark);       // cable and hook
+            for (const int s : {-1, 1}) bar(m, P(s * 0.55, 10.4, 0.85), P(s * 0.55, 7.6, 0.85), 0.09, kOrange); // the tow bar (il palo)
+            block(m, P(0, 7.6, 0.6), d, 0.3, 0.75, at.z + 1.1, kOrange);  // coupling on the bus front
+            for (const double y : {15.4, 12.4})
                 for (const int s : {-1, 1}) round(m, P(s * 1.05, y, 0.5), 0.5, 0.5, at.z + 0.55, 8, kBlack);
-            bus(0, -16.5, kWhite, false); // the replacement
+            for (const int s : {-1, 1}) block(m, P(s * 0.55, 15.5, 3.05), d, 0.35, 0.3, at.z + 3.35, kOrange); // beacons
+            // the mechanic's van beside the bus, side door open, tools out
+            block(m, P(4.6, 1.0, 0.4), d, 2.3, 1.0, at.z + 2.45, kWhite);
+            block(m, P(4.6, 3.6, 0.55), d, 0.7, 0.95, at.z + 1.95, kWhite);
+            block(m, P(4.6, 4.25, 1.3), d, 0.3, 0.88, at.z + 1.9, kGlass);
+            block(m, P(3.58, 0.6, 0.5), d, 1.5, 0.06, at.z + 2.2, kDark); // open side door
+            block(m, P(4.6, 1.0, 1.35), d, 2.1, 1.02, at.z + 1.7, kOrange); // stripe
+            for (const double y : {3.3, -0.9})
+                for (const int s : {-1, 1}) round(m, P(4.6 + s * 0.92, y, 0.42), 0.42, 0.42, at.z + 0.47, 8, kBlack);
+            block(m, P(4.6, 1.0, 2.5), d, 0.4, 0.4, at.z + 2.8, kOrange); // beacon
+            // the mechanics: one at the engine, one with the toolbox, one under with the jack
+            const auto mechanic = [&](double x, double y, bool kneeling) {
+                const double tall = kneeling ? 1.05 : 1.72;
+                block(m, P(x, y, 0), d, 0.22, 0.22, at.z + tall - 0.38, kBlue); // overalls
+                block(m, P(x, y, tall - 0.75), d, 0.24, 0.24, at.z + tall - 0.45, kOrange); // hi-vis
+                round(m, P(x, y, tall - 0.34), 0.17, 0.17, at.z + tall, 8, kSand);
+                round(m, P(x, y, tall - 0.06), 0.21, 0.21, at.z + tall + 0.02, 8, kYellow); // cap
+            };
+            mechanic(1.7, -4.6, false), mechanic(2.6, -1.5, true), mechanic(-1.8, 4.5, true);
+            block(m, P(3.1, -1.5, 0.05), d, 0.55, 0.3, at.z + 0.42, kRed); // toolbox
+            block(m, P(3.1, -1.5, 0.42), d, 0.5, 0.26, at.z + 0.55, kDark);
+            block(m, P(-1.5, 3.2, 0.05), d, 0.4, 0.4, at.z + 0.55, kRed); // jack
+            round(m, P(2.9, -4.2, 0.5), 0.5, 0.5, at.z + 0.56, 10, kBlack); // spare wheel
+            for (int i = 0; i < 4; ++i) cone(-2.4, -8.5 + i * 3.2);
+            bus(0, -15.5, kWhite, false); // the replacement bus behind, passengers change here
         } else if (k.kind == "xmas") { // Christmas lights across the street and the town tree
             for (int row = 0; row < 3; ++row) {
                 const double y = -10 + row * 10.0;
