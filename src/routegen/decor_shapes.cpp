@@ -1043,6 +1043,52 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             bar(m, P(-15.6, y, 0), P(-15.3, y + 0.3, 1.9), 0.05, kGreen);
             round(m, P(-15.3, y + 0.3, 1.85), 0.11, 0.11, at.z + 2.25, 6, kWood);
         }
+    } else if (k.kind == "sagra") { // village festa: long tables, food stalls, band, procession
+        for (int row = 0; row < 3; ++row) { // tavolate with benches, people eating
+            const double x = -7 + row * 5.2;
+            block(m, P(x, 0, 0.72), d, 13, 0.75, at.z + 0.8, kWhite);
+            for (const int s : {-1, 1}) block(m, P(x + s * 1.05, 0, 0.42), d, 13, 0.28, at.z + 0.5, kWood);
+            for (int i = 0; i < 10; ++i) {
+                const double y = -5.8 + i * 1.3, side = i % 2 ? 1.05 : -1.05;
+                block(m, P(x + side, y, 0.5), d, 0.22, 0.22, at.z + 1.28, i % 3 ? kBlue : kRed);
+                round(m, P(x + side, y, 1.32), 0.17, 0.17, at.z + 1.66, 8, kSand);
+                round(m, P(x, y + 0.4, 0.82), 0.2, 0.2, at.z + 0.88, 8, kWhite); // plates
+            }
+        }
+        for (int i = 0; i < 3; ++i) { // food stalls: porchetta, fritto, vino
+            const double y = -8 + i * 8.0;
+            block(m, P(8.5, y, 0.1), d, 3.4, 1.5, at.z + 2.5, kWhite);
+            block(m, P(8.5, y, 2.5), d, 3.8, 1.9, at.z + 3.1, i == 1 ? kGreen : kRed);
+            block(m, P(6.95, y, 1.0), d, 3.0, 0.1, at.z + 2.0, kDark);
+            for (int j = 0; j < 4; ++j) block(m, P(7.0, y - 1.2 + j * 0.8, 2.05), d, 0.3, 0.18, at.z + 2.5, kYellow);
+        }
+        block(m, P(0, 13.5, 0.1), d, 4.5, 6.5, at.z + 1.0, kWood); // band stage
+        block(m, P(0, 16.6, 1.0), d, 4.5, 0.25, at.z + 4.6, kBlue);
+        for (int i = 0; i < 8; ++i) { // the band with brass
+            const double x = -5 + (i % 4) * 3.3, y = 12.3 + (i / 4) * 2.2;
+            block(m, P(x, y, 1.0), d, 0.22, 0.22, at.z + 2.34, kBlue);
+            round(m, P(x, y, 2.38), 0.17, 0.17, at.z + 2.72, 8, kSand);
+            bar(m, P(x, y - 0.25, 2.25), P(x, y - 1.15, 2.35), 0.09, kYellow); // trumpet/trombone
+            round(m, P(x, y - 1.3, 2.28), 0.24, 0.24, at.z + 2.5, 10, kYellow);
+        }
+        for (int i = 0; i < 10; ++i) { // procession with banner and candles
+            const double y = -15.5 + i * 1.5;
+            block(m, P(-11.5, y, 0), d, 0.22, 0.22, at.z + 1.34, i < 2 ? kWhite : kDark);
+            round(m, P(-11.5, y, 1.38), 0.17, 0.17, at.z + 1.72, 8, kSand);
+            bar(m, P(-11.1, y, 0.9), P(-11.1, y, 1.75), 0.035, kWhite);
+            round(m, P(-11.1, y, 1.78), 0.09, 0.09, at.z + 1.95, 6, kYellow);
+        }
+        for (const int s : {-1, 1}) bar(m, P(-12.3, -16.5 + (s > 0 ? 3 : 0), 0), P(-12.3, -16.5 + (s > 0 ? 3 : 0), 3.4), 0.06, kWood);
+        block(m, P(-12.3, -15, 1.7), d, 3.0, 0.07, at.z + 3.35, kRed); // procession banner
+        for (int i = 0; i < 6; ++i) { // bunting strings over the square
+            const double y = -12.5 + i * 5.0;
+            for (int j = 0; j < 12; ++j) {
+                const double x = -11 + j * 2.0;
+                quad(m, P(x, y, 5.6 - 0.5 * (1 - (x / 11) * (x / 11))), P(x + 0.7, y, 5.55 - 0.5 * (1 - (x / 11) * (x / 11))),
+                     P(x + 0.35, y, 4.9 - 0.5 * (1 - (x / 11) * (x / 11))), P(x + 0.35, y, 4.9 - 0.5 * (1 - (x / 11) * (x / 11))),
+                     j % 3 ? kRed : kGreen);
+            }
+        }
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
