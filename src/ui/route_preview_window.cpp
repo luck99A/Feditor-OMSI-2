@@ -1407,6 +1407,7 @@ void draw_left() {
         ImGui::SetTooltip("%s", tr_lit("Según la línea elegida se construye sola toda el área por la que pasa: calles hasta 600 m, edificios, árboles, faroles, semáforos, las líneas cercanas como tránsito y todos los depósitos de la zona, cada uno con su parada y su grupo en la lista de buses. Tarda más y el mapa pesa más; sin marcar, manda lo de abajo."));
     ImGui::Checkbox(tr_lit("Edificios"), &s.opt.buildings);
     ImGui::Checkbox(tr_lit("Edificios 3D propios (sin Google)"), &s.opt.own_buildings);
+    ImGui::Checkbox(tr_lit("Línea de trolebús/tranvía: cables en todo el recorrido"), &s.opt.trolley_tram);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", tr_lit("Los edificios 3D los arma Feditor: los contornos de OpenStreetMap y casas hechas acá donde faltan. No se bajan los contornos ni las alturas de Google/Overture. Donde OpenStreetMap tiene poco dibujado, la ciudad sale más inventada."));
     ImGui::Checkbox(tr_lit("Completar casas donde faltan"), &s.opt.fill_houses);

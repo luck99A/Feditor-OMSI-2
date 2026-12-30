@@ -654,6 +654,23 @@ void Gen::plan_decor() {
         }
         if (placed) log::info("routegen: volunteer associations: " + std::to_string(placed));
     }
+    if (opt.trolley_tram) { // wires along the whole route, a span every 36 m
+        int spans = 0;
+        for (const auto& r : routes) {
+            if (r.nearby) continue;
+            double carry = 0;
+            for (const auto& st : r.steps) {
+                if (st.edge < 0) continue;
+                const auto& e = net.edges[static_cast<std::size_t>(st.edge)];
+                for (double s = 18 - carry; s < e.length; s += 36) {
+                    const Spot m = spot(e, st.fwd ? s : e.length - s);
+                    if (tile_order.count(tile_at(m.p))) add("catenary", 5.5, 38, 0, m.p, st.fwd ? m.d : m.d * -1.0), ++spans;
+                }
+                carry = std::fmod(carry + e.length, 36.0);
+            }
+        }
+        if (spans) log::info("routegen: trolley/tram catenary spans: " + std::to_string(spans));
+    }
     std::map<TileKey, std::vector<Seen>> far_marks;
     const auto free_for = [&](const Seen& s) {
         if (s.m.kind == "spire" || s.m.kind == "dome" || s.m.kind == "minaret" || s.m.kind == "canopy" || s.m.kind == "arch" || s.m.kind == "ship" || s.m.kind == "boatload" || s.m.kind == "truck" || s.m.kind == "waste" || s.m.kind == "festa" || s.m.kind == "roadwork" || s.m.kind == "crossing" || s.m.kind == "market" || s.m.kind == "beach" ||
@@ -661,7 +678,7 @@ void Gen::plan_decor() {
                s.m.kind == "tow" || s.m.kind == "xmas" || s.m.kind == "schoolbus" || s.m.kind == "accident" || s.m.kind == "flood" ||
                s.m.kind == "fallentree" || s.m.kind == "tractor" || s.m.kind == "quarry" || s.m.kind == "campsite" || s.m.kind == "hotel" ||
                s.m.kind == "station" || s.m.kind == "parkride" || s.m.kind == "ztl" || s.m.kind == "roundabout" || s.m.kind == "people" ||
-               s.m.kind == "volunteers")
+               s.m.kind == "volunteers" || s.m.kind == "catenary")
             return true;
         const double foot = s.m.kind == "portcrane" ? 13 : s.m.kind == "pylon" ? s.m.high * 0.09 : s.m.kind == "wheel" ? 5 : s.m.size > 0 ? s.m.size / 2 : (std::max)(0.8, s.m.high * 0.07);
         return road_gap(s.p) > foot + 0.4 && area_at(s.p, s.m.kind == "chimney" || s.m.kind == "silo" || s.m.kind == "tank" || s.m.kind == "watertower" || s.m.kind == "lighthouse" || s.m.kind == "obelisk" ? 0u : 0x1u) < 0;

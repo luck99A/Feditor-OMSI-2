@@ -112,6 +112,7 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             s >> o.paint >> o.textures >> o.nearby_lines >> o.max_nearby >> o.real_times >> o.headway_min >> o.first_hour >> o.last_hour >> o.max_tiles;
             if (int v = 0; s >> v) o.decor = (std::clamp)(v, 0, 2);
             if (int v = 0; s >> v) o.auto_area = v != 0; // (maps made before had none of it written)
+            if (int v = 0; s >> v) o.trolley_tram = v != 0;
             r.opt.decor = o.decor;
         } else if (k == "evento") {
             s >> r.opt.event_date;
@@ -188,6 +189,7 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         r.whole.decor = w.decor, r.whole.paint = w.paint, r.whole.textures = w.textures, r.whole.nearby_lines = w.nearby_lines, r.whole.max_nearby = w.max_nearby, r.whole.real_times = w.real_times;
         r.whole.headway_min = w.headway_min, r.whole.first_hour = w.first_hour, r.whole.last_hour = w.last_hour, r.whole.max_tiles = w.max_tiles;
         r.whole.auto_area = w.auto_area;
+        r.whole.trolley_tram = w.trolley_tram;
         r.whole.event_date = w.event_date;
         r.whole.year = w.year;
         r.whole.bus = w.bus, r.whole.ai_map = w.ai_map, r.whole.ai_depot = w.ai_depot, r.whole.train = w.train, r.whole.tram = w.tram;
@@ -338,7 +340,7 @@ bool Gen::write_recipe() const {
     write_object_list(o, opt.objects);
     // (all else it was made with: to make it again, map_update.hpp)
     o << "mapa " << opt.paint << ' ' << opt.textures << ' ' << opt.nearby_lines << ' ' << opt.max_nearby << ' ' << opt.real_times << ' ' << opt.headway_min << ' ' << opt.first_hour << ' '
-      << opt.last_hour << ' ' << opt.max_tiles << ' ' << opt.decor << ' ' << opt.auto_area << '\n';
+      << opt.last_hour << ' ' << opt.max_tiles << ' ' << opt.decor << ' ' << opt.auto_area << ' ' << opt.trolley_tram << '\n';
     if (opt.year) o << "anio " << opt.year << '\n';
     if (!opt.event_date.empty()) o << "evento " << opt.event_date << '\n';
     o << "bus " << one_line(opt.bus) << '\n';

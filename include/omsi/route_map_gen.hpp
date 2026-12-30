@@ -59,6 +59,7 @@ struct Options {
     bool fill_houses = true;             // streets with no buildings mapped: houses along them where it is built up
     bool own_buildings = false;          // the 3D houses made here alone: no Google/Overture outlines or heights
     bool auto_area = true;               // automatic: the whole area of the line, every nearby line and every depot in it
+    bool trolley_tram = false;           // trolleybus/tram line: overhead wires (and rails) along the whole route
     std::string event_date;              // "30/01/2027": the city events of that day, and where to detour (city_events.hpp)
     bool slim_houses = false;            // of the generated houses only the walls that can be seen from a street
     bool keep_roofs = true;              // (with slim_houses) their roofs too: seen from above, and whole shadows

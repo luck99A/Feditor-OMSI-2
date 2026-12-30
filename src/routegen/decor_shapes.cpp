@@ -849,6 +849,19 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         round(m, P(9.8, 12.5, 0), 0.09, 0.07, at.z + 4.2, 6, kSteel); // flag pole with the cross flag
         block(m, P(9.8, 11.6, 3.35), d, 0.85, 0.05, at.z + 4.15, kWhite);
         block(m, P(9.8, 11.6, 3.6), d, 0.5, 0.06, at.z + 3.9, main);
+    } else if (k.kind == "catenary") { // trolleybus/tram overhead wires along the whole route, poles both sides
+        for (const int s : {-1, 1}) {
+            round(m, P(s * 5.2, 0, 0), 0.14, 0.11, at.z + 7.2, 8, kSteel);
+            bar(m, P(s * 5.2, 0, 7.0), P(s * 0.9, 0, 6.1), 0.06, kSteel); // bracket arm
+        }
+        bar(m, P(-5.2, 0, 7.05), P(5.2, 0, 7.05), 0.035, kDark); // span wire
+        for (const int s : {-1, 1}) {
+            bar(m, P(s * 0.65, -19, 5.9), P(s * 0.65, 19, 5.9), 0.045, kDark);   // contact wires, the pair
+            bar(m, P(s * 0.65, -19, 6.55), P(s * 0.65, 19, 6.55), 0.03, kDark);  // messenger wire above
+            for (const double y : {-14.0, -7.0, 0.0, 7.0, 14.0}) bar(m, P(s * 0.65, y, 5.9), P(s * 0.65, y, 6.55), 0.02, kDark);
+            bar(m, P(s * 0.72, -19, 0.04), P(s * 0.72, 19, 0.04), 0.09, kSteel); // tram rails in the road
+        }
+        quad(m, P(-1.15, -19, 0.02), P(1.15, -19, 0.02), P(1.15, 19, 0.02), P(-1.15, 19, 0.02), kConcrete); // track slab
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
