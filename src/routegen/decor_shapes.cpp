@@ -1439,6 +1439,43 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         round(m, P(-3.2, 4.6, 0), 0.07, 0.07, at.z + 3.0, 6, kSteel); // crossing sign
         block(m, P(-3.2, 4.6, 2.1), d, 0.9, 0.07, at.z + 3.0, kBlue);
         block(m, P(-3.2, 4.54, 2.32), d, 0.5, 0.04, at.z + 2.82, kWhite);
+    } else if (k.kind == "abyachts") { // AB Yachts seafront from Luciano's photo
+        block(m, P(10, -8, 0.1), d, 34, 9, at.z + 9.5, kSand); // long shipyard building
+        block(m, P(10, -8, 9.5), d, 35, 9.8, at.z + 10.6, kRed); // dark red roof band
+        block(m, P(5.35, -8, 8.55), d, 12, 0.16, at.z + 10.35, kRed); // AB YACHTS sign band
+        for (int i = 0; i < 8; ++i) block(m, P(5.22, -12.9 + i * 1.4, 8.95), d, 0.85, 0.06, at.z + 10.05, kWhite);
+        for (int i = 0; i < 9; ++i) block(m, P(5.42, -22 + i * 3.6, 3.2), d, 2.6, 0.12, at.z + 7.6, kGlass);
+        // entrance pavilion with green tiled canopy
+        block(m, P(4, -2, 0.1), d, 9, 5.5, at.z + 4.6, kSand);
+        block(m, P(4, -2, 4.6), d, 10.5, 7, at.z + 5.3, kGreen);
+        block(m, P(1.2, -2, 0.4), d, 7.5, 0.14, at.z + 4.3, kGlass);
+        // liberty palazzo beside it
+        block(m, P(8, 15, 0.1), d, 18, 8, at.z + 9.2, kSand);
+        block(m, P(8, 15, 9.2), d, 19, 8.8, at.z + 10.1, kRed);
+        block(m, P(8, 15, 10.1), d, 3.2, 3.2, at.z + 11.8, kSand); // little tower
+        block(m, P(8, 15, 11.8), d, 3.8, 3.8, at.z + 12.5, kRed);
+        for (int i = 0; i < 5; ++i) {
+            block(m, P(3.92, 8.6 + i * 3.2, 5.6), d, 1.7, 0.12, at.z + 8.2, kGlass);
+            round(m, P(3.92, 8.6 + i * 3.2, 8.2), 0.85, 0.12, at.z + 8.7, 10, kGlass);
+            block(m, P(3.92, 8.6 + i * 3.2, 0.5), d, 2.2, 0.14, at.z + 4.0, kDark);
+        }
+        block(m, P(3.85, 15, 4.6), d, 7, 0.3, at.z + 5.15, kSand); // balcony
+        // tall palms in a row, as in the photo
+        for (const double y : {-20.0, -13.0, 4.0, 11.0, 20.0}) {
+            bar(m, P(-2.5, y, 0), P(-2.1, y, 11.5), 0.26, kWood);
+            for (int i = 0; i < 9; ++i) {
+                const double a = i * 0.698;
+                bar(m, P(-2.1, y, 11.5), P(-2.1 + 3.1 * std::cos(a), y + 3.1 * std::sin(a), 10.4), 0.1, kGreen);
+            }
+        }
+        // ornate seafront lamp post with four lanterns
+        round(m, P(-4.5, -6, 0), 0.12, 0.09, at.z + 8.8, 8, kDark);
+        for (const int s : {-1, 1}) {
+            bar(m, P(-4.5, -6, 8.5), P(-4.5 + s * 1.7, -6, 9.1), 0.06, kDark);
+            bar(m, P(-4.5, -6, 8.5), P(-4.5, -6 + s * 1.7, 9.1), 0.06, kDark);
+            round(m, P(-4.5 + s * 1.7, -6, 8.75), 0.3, 0.12, at.z + 9.15, 8, kDark);
+            round(m, P(-4.5, -6 + s * 1.7, 8.75), 0.3, 0.12, at.z + 9.15, 8, kDark);
+        }
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
