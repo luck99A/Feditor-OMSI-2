@@ -1286,6 +1286,49 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         block(m, P(3.6, -1.8, 2.15), d, 0.95, 0.07, at.z + 3.1, kWhite); // reserved sign
         block(m, P(3.6, -1.86, 2.55), d, 0.7, 0.04, at.z + 2.8, kBlue);
         block(m, P(3.6, -1.86, 2.25), d, 0.7, 0.04, at.z + 2.45, kRed);
+    } else if (k.kind == "terminal") { // bus terminal bays like Piazza D'Azeglio: numbered stalli per line
+        quad(m, P(-16, -30, 0.05), P(16, -30, 0.05), P(16, 30, 0.05), P(-16, 30, 0.05), kConcrete);
+        for (int bay = 0; bay < 9; ++bay) { // stalli 1-9, sawtooth bays along the platform
+            const double y = -26.4 + bay * 6.6;
+            quad(m, P(-13, y, 0.08), P(9, y, 0.08), P(9, y + 5.4, 0.08), P(-13, y + 5.4, 0.08), kDark);
+            for (const double yy : {y, y + 5.4})
+                quad(m, P(-13, yy - 0.11, 0.11), P(9, yy - 0.11, 0.11), P(9, yy + 0.11, 0.11), P(-13, yy + 0.11, 0.11), kYellow);
+            // bay number painted on the ground: white plate with dark bars for the digit
+            quad(m, P(6.2, y + 1.7, 0.12), P(8.2, y + 1.7, 0.12), P(8.2, y + 3.7, 0.12), P(6.2, y + 3.7, 0.12), kWhite);
+            for (int bar_i = 0; bar_i <= bay % 3; ++bar_i)
+                quad(m, P(6.55 + bar_i * 0.5, y + 2.05, 0.14), P(6.85 + bar_i * 0.5, y + 2.05, 0.14),
+                     P(6.85 + bar_i * 0.5, y + 3.35, 0.14), P(6.55 + bar_i * 0.5, y + 3.35, 0.14), kDark);
+            if (bay % 3 != 2) { // a bus waiting in most bays, era livery
+                block(m, P(-2, y + 2.7, 0.35), d, 11.5, 1.28, at.z + 3.05, col());
+                block(m, P(-2, y + 2.7, 1.65), d, 10.6, 1.3, at.z + 2.65, kGlass);
+                block(m, P(3.85, y + 2.7, 2.15), d, 0.95, 1.05, at.z + 2.95, kDark); // destination box
+                block(m, P(3.9, y + 2.7, 2.3), d, 0.7, 0.06, at.z + 2.8, kYellow);
+                for (const double wx : {-5.8, 2.2})
+                    for (const int s : {-1, 1}) round(m, P(wx, y + 2.7 + s * 1.28, 0.5), 0.5, 0.5, at.z + 0.56, 10, kBlack);
+            }
+            // stallo sign pole with number plate
+            round(m, P(10.6, y + 2.7, 0), 0.08, 0.08, at.z + 3.4, 6, kSteel);
+            block(m, P(10.6, y + 2.7, 2.5), d, 1.0, 0.08, at.z + 3.4, kBlue);
+            block(m, P(10.6, y + 2.63, 2.72), d, 0.6, 0.04, at.z + 3.18, kWhite);
+        }
+        block(m, P(12.6, 0, 0.15), d, 58, 2.6, at.z + 0.35, kConcrete); // platform
+        for (int i = 0; i < 6; ++i) { // shelter posts and roof over the platform
+            round(m, P(13.6, -25 + i * 10.0, 0.35), 0.09, 0.09, at.z + 3.6, 6, kSteel);
+        }
+        block(m, P(12.6, 0, 3.55), d, 58, 3.4, at.z + 3.85, kBlue);
+        for (int i = 0; i < 5; ++i) // benches and waiting passengers
+            block(m, P(13.2, -20 + i * 10.0, 0.55), d, 2.6, 0.5, at.z + 0.95, kWood);
+        for (int i = 0; i < 14; ++i) {
+            const double y = -24 + i * 3.7;
+            block(m, P(11.9, y, 0.35), d, 0.22, 0.22, at.z + 1.69, i % 3 ? kBlue : kRed);
+            round(m, P(11.9, y, 1.73), 0.17, 0.17, at.z + 2.07, 8, kSand);
+        }
+        // big timetable board: Viareggio P.za D'Azeglio departures with stallo column
+        for (const int s : {-1, 1}) round(m, P(14.8, s * 2.6, 0), 0.09, 0.09, at.z + 3.2, 6, kSteel);
+        block(m, P(14.8, 0, 1.1), d, 5.6, 0.14, at.z + 3.2, kWhite);
+        block(m, P(14.8, 0, 2.75), d, 5.6, 0.16, at.z + 3.2, kBlue);
+        for (int i = 0; i < 7; ++i)
+            block(m, P(14.8, 0, 1.3 + i * 0.2), d, 5.0, 0.16, at.z + 1.4 + i * 0.2, i % 2 ? kSteel : kWhite);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
