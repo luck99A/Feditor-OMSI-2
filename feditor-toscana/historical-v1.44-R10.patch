@@ -1,0 +1,2939 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -246,11 +246,11 @@
+ target_include_directories(omsi_core PUBLIC
+     ${CMAKE_CURRENT_SOURCE_DIR}/include
+     ${CMAKE_CURRENT_SOURCE_DIR}/src
+-    ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/miniz
++    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniz
+ )
+ 
+-add_library(omsi_miniz STATIC ../third_party/miniz/miniz.c)
+-target_include_directories(omsi_miniz PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/miniz)
++add_library(omsi_miniz STATIC third_party/miniz/miniz.c)
++target_include_directories(omsi_miniz PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniz)
+ 
+ target_link_libraries(omsi_core PUBLIC glfw imgui::imgui omsi_miniz)
+ # miniaudio (vendored, third_party/miniaudio): world 3D sound. Used by src/sound/world_sound*.cpp.
+@@ -296,6 +296,8 @@
+     res/feditor.rc
+ )
+ target_link_libraries(omsi_f4_viewer PRIVATE omsi_core)
++# This separate historical build must not overwrite itself with official updates.
++target_compile_definitions(omsi_f4_viewer PRIVATE FEDITOR_HISTORICAL_BUILD=1)
+ if(MSVC)
+     target_compile_options(omsi_f4_viewer PRIVATE /bigobj)
+ endif()
+@@ -326,6 +328,12 @@
+     target_sources(omsi_f4_viewer PRIVATE src/vehicle/oo_vehicle_stub.cpp)
+ endif()
+ 
++# Historical adapter; the ordinary editor does not need Python.
++add_custom_command(TARGET omsi_f4_viewer POST_BUILD
++    COMMAND ${CMAKE_COMMAND} -E copy_directory
++        "${CMAKE_CURRENT_SOURCE_DIR}/tools/historical"
++        "$<TARGET_FILE_DIR:omsi_f4_viewer>/tools/historical")
++
+ # SMAA post-process shader, read at start-up beside the .exe
+ add_custom_command(TARGET omsi_f4_viewer POST_BUILD
+     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/smaa"
+diff --git a/build_tools.ps1 b/build_tools.ps1
+--- a/build_tools.ps1
++++ b/build_tools.ps1
+@@ -6,10 +6,10 @@
+ Set-Location $PSScriptRoot
+ $common = @("--noconfirm", "--clean", "--onedir", "--distpath", "build\pyi\dist", "--workpath", "build\pyi\work",
+             "--specpath", "build\pyi")
+-py -3 -m PyInstaller @common --windowed --name spline_creator --paths tools\spline_creator `
++python -m PyInstaller @common --windowed --name spline_creator --paths tools\spline_creator `
+     --collect-all moderngl --collect-all glcontext tools\spline_creator\app.py
+ if ($LASTEXITCODE -ne 0) { throw "PyInstaller spline_creator failed" }
+-py -3 -m PyInstaller @common --console --name f4_pack_scan --paths tools\map_dependency_scanner `
++python -m PyInstaller @common --console --name f4_pack_scan --paths tools\map_dependency_scanner `
+     --hidden-import map_dependency_scanner --hidden-import sim_streetsign_engine tools\map_dependency_scanner\f4_pack_scan.py
+ if ($LASTEXITCODE -ne 0) { throw "PyInstaller f4_pack_scan failed" }
+ Write-Host "Frozen tools: build\pyi\dist"
+diff --git a/include/omsi/route_map_gen.hpp b/include/omsi/route_map_gen.hpp
+--- a/include/omsi/route_map_gen.hpp
++++ b/include/omsi/route_map_gen.hpp
+@@ -82,6 +82,16 @@
+     std::string train, tram;             // what runs on the railways and on the tramways: a .zug under Trains (UTF-8; "" nothing)
+     std::filesystem::path cache_dir;     // downloads ("" = <OMSI>\.feditor\osm)
+     ObjectList objects;                  // the user's own list of objects, in place of the usual ones (object_lists.hpp)
++    bool auto_at_alerts = true;
++    bool dynamic_services = true;
++    int service_seed = 1;
++    std::string event_time = "16:00";
++    std::string event_date; // optional simulation event date DD/MM/YYYY, separate from scenery year
++    bool auto_area = false;           // full route corridor, mapped bus depots and industrial sites
++    int auto_site_radius = 3000;      // maximum distance to route, metres
++    int historical_year = 0; // 0: unchanged current-map mode
++    int historical_operator = 0; // 0 auto, 1 CLAP, 2 Lazzi; Lucca-Versilia 2007 only
++    std::string historical_archive_url;
+     RouteEdits edits;                    // what was changed in the preview
+ };
+ 
+diff --git a/include/ui/map_hub.hpp b/include/ui/map_hub.hpp
+--- a/include/ui/map_hub.hpp
++++ b/include/ui/map_hub.hpp
+@@ -40,7 +40,7 @@
+ void open_send_log_window();
+ void draw_send_log_window();
+ // The preview for a map of a place, without a line: its streets that many metres round.
+-void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around);
++void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around, int historical_year = 0, const std::string& archive_url = {});
+ // The full-screen preview of what a line's map will have (route_preview_window.cpp). start: called with the options and
+ // the changes made there once the user confirms; the import window calls open, map_hub::draw draws it.
+ void open_route_preview(const omsi::routegen::Options& opt, std::function<void(const omsi::routegen::Options&)> start);
+diff --git a/src/app/updater.cpp b/src/app/updater.cpp
+--- a/src/app/updater.cpp
++++ b/src/app/updater.cpp
+@@ -316,6 +316,10 @@
+ 
+ void start_check() {
+     if (g_started.exchange(true)) return;
++#ifdef FEDITOR_HISTORICAL_BUILD
++    // Do not install an official release over this modified build.
++    return;
++#endif
+     if (const char* e = std::getenv("FEDITOR_NO_UPDATE_CHECK"); e && *e && *e != '0') return;
+     look_for_news();
+     count_me_once();
+diff --git a/src/routegen/auto_area.hpp b/src/routegen/auto_area.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/routegen/auto_area.hpp
+@@ -0,0 +1,71 @@
++#pragma once
++// Automatic route corridor, independent of the GUI; shared by planner and tests.
++#include "routegen/graph.hpp"
++#include <algorithm>
++#include <limits>
++#include <cmath>
++#include <cctype>
++namespace omsi::routegen {
++inline V2d closest_route_point(const std::vector<std::vector<V2d>>& lines, V2d p, double& distance) {
++    distance = std::numeric_limits<double>::infinity(); V2d result{};
++    for (const auto& line : lines) for (std::size_t i=1;i<line.size();++i) {
++        const auto a=line[i-1], v=line[i]-a; const double d=dot(v,v);
++        const auto q=a+v*(d>0 ? (std::clamp)(dot(p-a,v)/d,0.,1.) : 0.);
++        if (const double l=len(p-q); l<distance) distance=l,result=q;
++    }
++    return result;
++}
++template<class F> void sample_area_segment(V2d a,V2d b,double step,F emit) {
++    const auto n=(std::max)(1,static_cast<int>(std::ceil(len(b-a)/step)));
++    for(int i=0;i<=n;++i) emit(a+(b-a)*(static_cast<double>(i)/n));
++}
++inline bool auto_bus_depot(const Tags& tags) {
++    const auto& d=tag(tags,"depot"); const auto& railway=tag(tags,"railway");
++    if (d=="train" || d=="tram" || d=="railway" || railway=="depot" || railway=="yard") return false;
++    return d=="bus" || tag(tags,"amenity")=="bus_depot" || tag(tags,"industrial")=="bus_depot" ||
++        tag(tags,"building")=="bus_depot" || (tag(tags,"landuse")=="depot" && tag(tags,"bus")=="yes");
++}
++struct AutoSite { V2d center; double radius=300; std::string name; bool depot=false; std::string kind; std::vector<V2d> outline; };
++inline bool closed_site(const std::vector<V2d>& p){return p.size()>=4&&len(p.front()-p.back())<.1;}
++inline bool inside_site(const std::vector<V2d>& p,V2d q){
++    if(!closed_site(p))return false;bool in=false;
++    for(std::size_t i=1;i<p.size();++i){const auto a=p[i-1],b=p[i];if((a.y>q.y)!=(b.y>q.y)&&q.x<(b.x-a.x)*(q.y-a.y)/(b.y-a.y)+a.x)in=!in;}return in;
++}
++inline bool azeglio_stop(std::string s) {
++    for(char& c:s)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
++    return s.find("azeglio")!=std::string::npos;
++}
++inline double pick_bus_bay(double center,double length,const std::vector<double>& occupied) {
++    for(double delta:{0.,22.,-22.,44.,-44.}){
++        const double q=center+delta;
++        if(q<12||q>length-12)continue;
++        if(std::none_of(occupied.begin(),occupied.end(),[&](double v){return std::fabs(v-q)<22.;}))return q;
++    }return -1.;
++}
++inline std::string site_label(const Tags& t) {
++    auto s=tag(t,"name")+" "+tag(t,"operator")+" "+tag(t,"brand");
++    for(char& c:s) if(c>='A'&&c<='Z')c=char(c-'A'+'a');
++    return s;
++}
++inline std::string auto_site_kind(const Tags& t) {
++    if(auto_bus_depot(t))return "bus_depot";
++    if(!tag(t,"highway").empty()&&tag(t,"area")!="yes")return {};
++    const auto n=site_label(t);
++    const auto has=[&](const char* q){return n.find(q)!=std::string::npos;};
++    const auto& a=tag(t,"amenity");const auto& i=tag(t,"industrial");const auto& l=tag(t,"landuse");
++    if(has("sea ambiente")||has("sea risorse")||has("s.e.a. ambiente")||has("s.e.a. risorse"))return "sea";
++    if(a=="recycling"&&tag(t,"recycling_type")=="container")return {};
++    if((a=="recycling"&&tag(t,"recycling_type")=="centre")||a=="waste_transfer_station"||i=="scrap_yard"||i=="waste_management"||i=="recycling"||l=="landfill")return "waste";
++    if(i=="shipyard")return "shipyard";
++    if(l=="plant_nursery")return "nursery";
++    if(tag(t,"building")=="greenhouse")return "greenhouse";
++    if(tag(t,"shop")=="garden_centre")return "garden_centre";
++    if(a=="truck_parking"||(a=="parking"&&tag(t,"hgv")=="designated")||
++       (a=="parking"&&tag(t,"parking")=="truck")||i=="logistics"||i=="transport"||i=="truck_depot"||
++       tag(t,"depot")=="truck"||tag(t,"depot")=="hgv"||tag(t,"office")=="logistics"||
++       has("autotrasport")||has("trasporti eccezionali")||has("logistica"))return "logistics";
++    if(l=="industrial"||i=="factory"||i=="warehouse"||tag(t,"building")=="warehouse")return "industrial";
++    return {};
++}
++inline bool auto_industrial(const Tags& t) { const auto k=auto_site_kind(t);return !k.empty()&&k!="bus_depot"; }
++}
+diff --git a/src/routegen/city_events.hpp b/src/routegen/city_events.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/routegen/city_events.hpp
+@@ -0,0 +1,52 @@
++#pragma once
++#include <array>
++#include <string_view>
++namespace omsi::routegen {
++struct CityEvent {
++    std::string_view date, time, name, city, area, source;
++    std::string_view anchor{}; // exact mapped square, where possible; not a road closure
++};
++inline constexpr std::string_view carnival_source="https://viareggio.ilcarnevale.com/";
++inline constexpr std::string_view rione_source="https://viareggio.ilcarnevale.com/programma-eventi/";
++inline constexpr std::string_view darsena_source="https://carnevaldarsena.it/festa/programma/";
++inline constexpr CityEvent city_events[]{
++    {"30/01/2027","16:00","Corso mascherato di apertura","Viareggio","Lungomare",carnival_source},
++    {"04/02/2027","17:00","Corso mascherato notturno","Viareggio","Lungomare",carnival_source},
++    {"07/02/2027","15:00","Terzo corso mascherato","Viareggio","Lungomare",carnival_source},
++    {"09/02/2027","15:00","Quarto corso mascherato","Viareggio","Lungomare",carnival_source},
++    {"14/02/2027","15:00","Quinto corso mascherato","Viareggio","Lungomare",carnival_source},
++    {"20/02/2027","16:00","Corso mascherato di chiusura","Viareggio","Lungomare",carnival_source},
++    {"09/01/2027","16:00","Festival dei Rioni","Torre del Lago","Auditorium Caruso, Gran Teatro Giacomo Puccini",rione_source,""},
++    {"16/01/2027","12:00","Rione Campo d’Aviazione","Viareggio","Piazza Giovanni Paolo XXIII",rione_source,"Piazza Giovanni Paolo XXIII"},
++    {"29/01/2027","19:00","Rione Vecchia Viareggio","Viareggio","Piazza Santa Maria, piazza Manzoni, via Regia",rione_source,"Piazza Santa Maria"},
++    {"30/01/2027","19:00","Rione Vecchia Viareggio","Viareggio","Piazza Santa Maria, piazza Manzoni, via Regia",rione_source,"Piazza Santa Maria"},
++    {"01/02/2027","14:00","Rione Campo d’Aviazione - bambini","Viareggio","Piazza Fornace Landini, via dei Lecci, piazza Giovanni Paolo II",rione_source,"Piazza della Fornace Landini"},
++    {"04/02/2027","10:00","Rione Vecchia Viareggio - bambini","Viareggio","Piazze Sant’Antonio e Santa Maria, vie Garibaldi e Regia",rione_source,"Piazza Santa Maria"},
++    {"04/02/2027","19:00","Carnevale Storico (Vecchia Viareggio e Croce Verde)","Viareggio","Piazze Sant’Antonio e Santa Maria, vie Garibaldi e Regia",rione_source,"Piazza Santa Maria"},
++    {"05/02/2027","14:30","Rione Varignano - bambini","Viareggio","Piazza Donatori di Sangue",rione_source,"Piazza Donatori di Sangue"},
++    {"05/02/2027","19:00","Carnevaldarsena - serale","Viareggio","Via Coppino",darsena_source,""},
++    {"06/02/2027","19:00","Carnevaldarsena - serale","Viareggio","Via Coppino",darsena_source,""},
++    {"07/02/2027","19:00","Carnevaldarsena - serale","Viareggio","Via Coppino",darsena_source,""},
++    {"08/02/2027","19:00","Carnevaldarsena - serale","Viareggio","Via Coppino",darsena_source,""},
++    {"09/02/2027","19:00","Carnevaldarsena - serale","Viareggio","Via Coppino",darsena_source,""},
++    {"06/02/2027","15:00","Carnevalpolpettino - bambini","Viareggio","Via Coppino",rione_source,""},
++    {"10/02/2027","14:30","Rione Bicchio - bambini","Viareggio","Piazza dell’Amicizia",rione_source,"Piazza dell'Amicizia"},
++    {"11/02/2027","16:00","Rione Centro - bambini","Viareggio","Vie Battisti e Fratti, piazza Cavour",rione_source,"Piazza Cavour"},
++    {"12/02/2027","15:00","Rione Terminetto e Migliarina - bambini","Viareggio","Parco Circolo degli Amici della Migliarina",rione_source,""},
++    {"12/02/2027","19:00","Rione Marco Polo","Viareggio","Piazza e via Don Bosco, vie Maroncelli e Venezia",rione_source,"Piazza Don Bosco"},
++    {"13/02/2027","19:00","Rione Marco Polo","Viareggio","Piazza e via Don Bosco, vie Maroncelli e Venezia",rione_source,"Piazza Don Bosco"},
++    {"14/02/2027","19:00","Rione Marco Polo","Viareggio","Piazza e via Don Bosco, vie Maroncelli e Venezia",rione_source,"Piazza Don Bosco"},
++    {"13/02/2027","09:00","Rione Marco Polo - bambini","Viareggio","Piazza chiesa San Giovanni Bosco",rione_source,""},
++    {"13/02/2027","15:00","Rione Carneval Puccini - bambini","Torre del Lago","Foyer Gran Teatro Giacomo Puccini",rione_source,""},
++    {"18/02/2027","16:00","Rione Centro - bambini","Viareggio","Piazza Santa Maria",rione_source,"Piazza Santa Maria"},
++    {"19/02/2027","19:00","Rione Croce Verde","Viareggio","Vie Garibaldi e Regia, piazze Sant’Antonio e Santa Maria",rione_source,"Piazza Santa Maria"},
++    {"20/02/2027","19:00","Rione Croce Verde","Viareggio","Vie Garibaldi e Regia, piazze Sant’Antonio e Santa Maria",rione_source,"Piazza Santa Maria"},
++};
++inline constexpr const CityEvent* event_on(std::string_view date) {
++    for(const auto& e:city_events) if(e.date==date)return &e;
++    return nullptr;
++}
++inline constexpr int event_count_on(std::string_view date){int n=0;for(const auto& e:city_events)if(e.date==date)++n;return n;}
++inline constexpr std::string_view event_detour_status="Deviazioni e chiusure non verificate; nessuna modifica automatica del percorso.";
++inline constexpr std::string_view bus_alert_source="https://www.at-bus.it/it/viaggia/avvisi";
++}
+diff --git a/src/routegen/duty_plan.hpp b/src/routegen/duty_plan.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/routegen/duty_plan.hpp
+@@ -0,0 +1,123 @@
++#pragma once
++#include "omsi/tt_types.hpp"
++#include "routegen/service_events.hpp"
++#include "routegen/ibis_pack.hpp"
++#include "routegen/verdi_terminal.hpp"
++#include <algorithm>
++#include <cmath>
++#include <map>
++#include <set>
++#include <tuple>
++namespace omsi::routegen::duty {
++inline std::string utf8_1252(std::string_view s){
++    constexpr unsigned codes[]{0x20ac,0x81,0x201a,0x192,0x201e,0x2026,0x2020,0x2021,0x2c6,0x2030,0x160,0x2039,0x152,0x8d,0x17d,0x8f,0x90,0x2018,0x2019,0x201c,0x201d,0x2022,0x2013,0x2014,0x2dc,0x2122,0x161,0x203a,0x153,0x9d,0x17e,0x178};
++    std::string out;for(unsigned char c:s){unsigned u=c>=128&&c<160?codes[c-128]:c;if(u<128)out+=char(u);else if(u<2048){out+=char(192|(u>>6));out+=char(128|(u&63));}else{out+=char(224|(u>>12));out+=char(128|((u>>6)&63));out+=char(128|(u&63));}}return out;
++}
++struct Leg {std::string line,tour,depot,trip,from,to,dest,source,driver;int mask=0,profile=0,from_id=0,to_id=0;double start=0,end=0;bool empty=false,overlap=false;};
++struct Plan{std::vector<Leg> legs;int invalid=0;};
++inline Plan plan(const tt::TimeTableData& data,const std::set<std::string>& road_lines,const std::set<std::string>& gtfs,const std::set<std::string>& deadhead) {
++    std::map<std::string,const tt::Trip*> trip;for(const auto& t:data.trips)trip[t.name]=&t;
++    Plan out;
++    for(const auto& l:data.lines){if(!road_lines.count(l.name))continue;
++        for(const auto& t:l.tours){
++            int shift=1;double begin=0,driving=0,prev_end=0;int prev_stop=0;bool first=true;
++            for(const auto& a:t.trips){
++                auto it=trip.find(a.trip_name);
++                if(it==trip.end()||a.profile_index<0||std::size_t(a.profile_index)>=it->second->profiles.size()||it->second->stations.empty()){++out.invalid;continue;}
++                const auto& p=*it->second;const auto& pr=p.profiles[std::size_t(a.profile_index)];
++                if(!std::isfinite(a.departure_minutes)||!std::isfinite(pr.minutes)||pr.minutes<=0){++out.invalid;continue;}
++                Leg row;row.line=utf8_1252(p.line.empty()?l.name:p.line);row.tour=l.name+"-"+t.number;row.depot=utf8_1252(t.depot_name);row.trip=p.name;row.mask=t.day_mask;row.profile=a.profile_index;
++                row.from=utf8_1252(p.stations.front().name);row.to=utf8_1252(p.stations.back().name);row.dest=utf8_1252(p.terminus.empty()?p.stations.back().name:p.terminus);if(const auto x=row.dest.find(" - Stallo ");x!=std::string::npos)row.dest.resize(x);row.from_id=p.stations.front().object_id;row.to_id=p.stations.back().object_id;
++                row.start=a.departure_minutes;row.end=row.start+pr.minutes;row.empty=deadhead.count(p.name)>0;row.source=row.empty?"Trasferimento simulato":gtfs.count(p.name)?"GTFS adattato":"Orario simulato";
++                if(first){begin=row.start;first=false;}else{
++                    row.overlap=row.start<prev_end-.01;
++                    // Game duty target, not a labour-law or work scheduling recommendation.
++                    if(!row.overlap&&prev_stop!=0&&prev_stop==row.from_id&&row.start-prev_end>=5&&(driving+pr.minutes>240||row.end-begin>360)){
++                        ++shift;begin=row.start;driving=0;
++                    }
++                }
++                row.driver=row.tour+"-A"+std::to_string(shift);driving+=pr.minutes;prev_end=row.end;prev_stop=row.to_id;
++                out.legs.push_back(std::move(row));
++            }
++        }
++    }return out;
++}
++inline std::string hm(double minutes){int m=int(std::round(minutes));return (m<0?"-":"")+service::hm(std::abs(m)*60);}
++inline bool write(const std::filesystem::path& dir,const Plan& p,const tt::TimeTableData& data,const std::set<std::string>& deviated_trips,bool current_map=true,std::string_view event_date={}){
++    std::ofstream m(dir/"feditor_turni_macchina.csv"),a(dir/"feditor_turni_autista.csv"),avm(dir/"feditor_avm_percorsi.csv"),ann(dir/"feditor_annunci.csv"),h(dir/"feditor_turni.html");
++    if(!m||!a||!avm||!ann||!h)return false;
++    m<<"linea,turno_macchina,deposito,maschera_giorni,corsa,profilo,partenza,arrivo,da,a,tipo,origine,conflitto\n";
++    a<<"turno_autista,turno_macchina,maschera_giorni,corsa,partenza,arrivo,da,a,conflitto\n";
++    avm<<"corsa,profilo,sequenza,fermata_id,fermata,minuti_partenza_da_inizio\n";
++    ann<<"id,linea,destinazione,canale,tipo,testo,file_wav,lingua,fermata_hof\n";
++    h<<R"HTML(<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Turni servizio e annunci</title><style>body{font:15px system-ui;background:#f2f5f7;color:#213744;margin:0}header{background:#163749;padding:22px;color:white}main{max-width:1100px;margin:auto;padding:16px}section{margin:12px 0;background:white;border:1px solid #d5dfe6;padding:14px;border-radius:8px}input,button,select{font:inherit;padding:8px;border:1px solid #aebcc5;border-radius:5px}button{background:#173449;color:white}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:9px;border-bottom:1px solid #e4e9ec;text-align:left}th{background:#e8eff3}.scroll{overflow:auto}article{padding:10px 0;border-bottom:1px solid #d5dfe6}label{display:block;margin:8px 0}</style><header><h1>Turni e annunci di servizio</h1><p>Feditor · simulazione offline</p></header><main><section><a href="feditor_cou.html">Centrale operativa simulata</a><p>Turni derivati dalle corse generate. Autisti virtuali; non sono turni di lavoro reali. Orari GTFS adattati e simulati sono distinti.</p><label>Filtro linea o turno <input id="filter" placeholder="21"></label><label>Giorno <select id="day"><option value="-1">Tutti</option><option value="0">Lunedi</option><option value="1">Martedi</option><option value="2">Mercoledi</option><option value="3">Giovedi</option><option value="4">Venerdi</option><option value="5">Sabato</option><option value="6">Domenica</option></select></label><p id="count"></p><div class="scroll"><table><thead><tr><th>Linea</th><th>Macchina</th><th>Autista</th><th>Partenza</th><th>Arrivo</th><th>Da</th><th>A</th><th>Origine</th></tr></thead><tbody>)HTML";
++    for(const auto& r:p.legs){
++        m<<service::csv(r.line)<<','<<service::csv(r.tour)<<','<<service::csv(r.depot)<<','<<r.mask<<','<<service::csv(r.trip)<<','<<r.profile<<','<<hm(r.start)<<','<<hm(r.end)<<','<<service::csv(r.from)<<','<<service::csv(r.to)<<','<<(r.empty?"VUOTO":"SERVIZIO")<<','<<service::csv(r.source)<<','<<r.overlap<<'\n';
++        a<<service::csv(r.driver)<<','<<service::csv(r.tour)<<','<<r.mask<<','<<service::csv(r.trip)<<','<<hm(r.start)<<','<<hm(r.end)<<','<<service::csv(r.from)<<','<<service::csv(r.to)<<','<<r.overlap<<'\n';
++        h<<"<tr data-mask=\""<<r.mask<<"\">";for(auto s:{r.line,r.tour,r.driver,hm(r.start),hm(r.end),r.from,r.to,r.source+(r.overlap?" (CONFLITTO)":"")})h<<"<td>"<<service::html(s)<<"</td>";h<<"</tr>";
++    }
++    h<<"</tbody></table></div><p>Righe non esportabili: "<<p.invalid<<"</p></section><section><h2>Annunci vocali</h2><p>Usa la voce italiana del dispositivo. Il simulatore richiede un adattatore del bus; questa pagina non controlla OMSI.</p><div id=\"annunci\">";
++    std::set<std::pair<std::string,int>> used;for(const auto& r:p.legs)used.emplace(r.trip,r.profile);
++    std::map<std::pair<std::string,std::string>,bool> destinations;
++    for(const auto& t:data.trips)for(std::size_t i=0;i<t.profiles.size();++i)if(used.count({t.name,int(i)})){
++        const auto& pr=t.profiles[i];for(std::size_t j=0;j<t.stations.size();++j){const auto& st=t.stations[j];avm<<service::csv(t.name)<<','<<i<<','<<j<<','<<st.object_id<<','<<service::csv(utf8_1252(st.name))<<',';if(j==0)avm<<0;else if(j+1==t.stations.size())avm<<pr.minutes;else for(const auto& [n,time]:pr.man_dep)if(n==int(j)){avm<<time;break;}avm<<'\n';}
++    }
++    int id=0;
++    const auto emit=[&](std::string line,std::string dest,std::string channel,std::string type,std::string words,std::string lang="it-IT",std::string hof_stop=""){
++        const std::string name="annuncio_"+std::to_string(++id);
++        ann<<name<<','<<service::csv(line)<<','<<service::csv(dest)<<','<<channel<<','<<type<<','<<service::csv(words)<<','<<name<<".wav,"<<lang<<','<<service::csv(hof_stop)<<'\n';
++        h<<"<article><strong>"<<service::html(line+" "+dest+" · "+channel+" · "+type)<<"</strong><p>"<<service::html(words)<<"</p><button class=\"speak\" data-text=\""<<service::html(words)<<"\" data-lang=\""<<lang<<"\">Ascolta</button></article>";
++    };
++    for(const auto& r:p.legs)if(!r.empty&&!r.line.empty()&&!r.dest.empty())destinations[{r.line,r.dest}]|=deviated_trips.count(r.trip)>0;
++    for(const auto& [key,dev]:destinations){
++        const auto& [line,dest]=key;
++        emit(line,dest,"ESTERNO","NORMALE","Linea "+line+", "+dest+".");
++        emit(line,dest,"INTERNO","NORMALE","Benvenuti a bordo della linea "+line+", direzione "+dest+".");
++        if(dev){
++            emit(line,dest,"ESTERNO","DEVIATA","Linea "+line+", "+dest+". Linea deviata.");
++            emit(line,dest,"INTERNO","DEVIATA","Attenzione, la linea "+line+" è deviata. Direzione "+dest+". Seguire le indicazioni dell'autista.");
++        }
++    }
++    // One clip pair per distinct actual stop name, not per trip occurrence.
++    std::set<std::string> stop_names,passenger_trips;
++    for(const auto& r:p.legs)if(!r.empty)passenger_trips.insert(r.trip);
++    for(const auto& t:data.trips)if(passenger_trips.count(t.name))
++        for(const auto& st:t.stations)if(!st.name.empty())stop_names.insert(utf8_1252(st.name));
++    for(const auto& stop:stop_names) {
++        std::string say=stop;if(const auto x=say.find(" - Stallo ");x!=std::string::npos)say.resize(x);
++        emit("",stop,"INTERNO","PROSSIMA_FERMATA","Prossima fermata: "+say+".","it-IT",stop);
++        emit("",stop,"INTERNO","ARRIVO","Fermata: "+say+".");
++        emit("",stop,"INTERNO","NEXT_STOP","Next stop: "+say+".","en-US");
++    }
++    // One phrase per distinct departure time actually found in generated tours.
++    // These are played on request at a terminus, not at every intermediate stop.
++    std::set<int> departures;
++    for(const auto& r:p.legs)if(!r.empty&&r.start>=0&&r.start<2880)departures.insert(int(std::round(r.start)));
++    for(int min:departures)emit("",hm(min),"INTERNO","PROSSIMA_PARTENZA",ibis::spoken_time(min));
++    if(current_map){
++        std::vector<verdi::Departure> departures_verdi;
++        std::set<std::tuple<std::string,std::string,int,int>> announced;
++        for(const auto& r:p.legs)if(!r.empty&&verdi::is_terminal(r.from)){
++            const int minute=int(std::round(r.start));
++            const int expected=verdi::photo_period(event_date)?verdi::stand(r.line,r.dest,minute):0, actual=verdi::physical(r.from);
++            std::string intermediate;
++            for(const auto& trip:data.trips)if(trip.name==r.trip){
++                const auto n=trip.stations.size();
++                if(n>2){const auto step=std::max<std::size_t>(1,(n-2)/3);int count=0;
++                    for(std::size_t i=1;i+1<n&&count<3;i+=step,++count){
++                        if(!intermediate.empty())intermediate+=" / ";
++                        intermediate+=utf8_1252(trip.stations[i].name);
++                    }}
++                break;
++            }
++            departures_verdi.push_back({minute,r.mask,expected,actual,r.line,r.dest,r.tour,r.trip,r.from,r.source,intermediate});
++            // Only announce a stand as operational when the assigned physical stop is known and matches.
++            if(expected&&expected==actual&&announced.emplace(r.line,r.dest,minute,actual).second)
++                emit(r.line,r.dest,"INTERNO","PARTENZA_TERMINAL","Linea "+r.line+", "+r.dest+", partenza alle ore "+std::to_string((minute/60)%24)+" e "+ibis::number(minute%60,2)+", dal terminal "+std::to_string(actual)+".");
++        }
++        if(!departures_verdi.empty())(void)verdi::write_board(dir,std::move(departures_verdi),event_date);
++    }
++    h<<R"HTML(</div><p id="speech" role="status"></p></section></main><script>const f=document.querySelector('#filter'),d=document.querySelector('#day');function filter(){let n=0;document.querySelectorAll('tbody tr').forEach(r=>{let v=Number(d.value);r.hidden=!(r.textContent.toLowerCase().includes(f.value.toLowerCase())&&(v<0||(Number(r.dataset.mask)&(1<<v))));if(!r.hidden)n++;});document.querySelector('#count').textContent=n+' corse visualizzate';}f.oninput=d.onchange=filter;filter();document.querySelectorAll('.speak').forEach(b=>b.onclick=()=>{if(!('speechSynthesis' in window)){document.querySelector('#speech').textContent='Sintesi vocale non disponibile';return;}speechSynthesis.cancel();let u=new SpeechSynthesisUtterance(b.dataset.text);u.lang=b.dataset.lang||'it-IT';u.rate=.92;let vs=speechSynthesis.getVoices().filter(v=>v.lang.toLowerCase().startsWith(u.lang.slice(0,2).toLowerCase()));let v=vs.find(v=>/paola/i.test(v.name))||vs[0];if(v)u.voice=v;u.onerror=()=>document.querySelector('#speech').textContent='Voce non disponibile sul dispositivo';speechSynthesis.speak(u);});</script></html>)HTML";
++    m.flush();a.flush();avm.flush();ann.flush();h.flush();return m&&a&&avm&&ann&&h;
++}
++}
+diff --git a/src/routegen/historical_operators.hpp b/src/routegen/historical_operators.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/routegen/historical_operators.hpp
+@@ -0,0 +1,32 @@
++#pragma once
++#include <string>
++#include <string_view>
++#include <map>
++#include <cctype>
++namespace omsi::routegen::historical {
++inline bool lucca_2007(int year,double lat,double lon){return year==2007&&lat>=43.65&&lat<=44.1&&lon>=10.1&&lon<=10.7;}
++inline bool allowed(std::string_view s){return s=="CLAP"||s=="Lazzi";}
++inline std::string known_operator(std::string_view s){
++    std::string u(s);for(char& c:u)c=char(std::tolower(static_cast<unsigned char>(c)));
++    if(u.find("clap")!=std::string::npos&&u.find("lazzi")==std::string::npos)return "CLAP";
++    if(u.find("lazzi")!=std::string::npos&&u.find("clap")==std::string::npos)return "Lazzi";
++    return {};
++}
++// A reference route is not an authenticated 2007 line. Keep each direction of
++// the same reference under one synthetic identifier, never publish modern line numbers as historical.
++struct Service {std::string op,ref,reason;};
++struct Profile {
++    std::map<std::string,Service> assigned;int clap=0,lazzi=0;
++    Service select(std::string key,std::string_view reference_operator,int choice,double longitude){
++        if(auto it=assigned.find(key);it!=assigned.end())return it->second;
++        Service s;
++        if(choice==1||choice==2){s.op=choice==1?"CLAP":"Lazzi";s.reason="Scelta utente (simulazione)";}
++        else if(auto op=known_operator(reference_operator);!op.empty()){s.op=op;s.reason="Etichetta riferimento (non verificata nel 2007)";}
++        else{s.op=longitude<10.35?"Lazzi":"CLAP";s.reason="Abbinamento geografico simulato";}
++        int n=s.op=="CLAP"?++clap:++lazzi;
++        auto number=std::to_string(n);if(number.size()<3)number.insert(0,3-number.size(),'0');
++        s.ref=(s.op=="CLAP"?"C":"L")+number;
++        assigned.emplace(std::move(key),s);return s;
++    }
++};
++}
+diff --git a/src/routegen/ibis_pack.hpp b/src/routegen/ibis_pack.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/routegen/ibis_pack.hpp
+@@ -0,0 +1,37 @@
++#pragma once
++#include "omsi/tt_hof.hpp"
++#include "routegen/service_events.hpp"
++#include <set>
++#include <map>
++#include <cmath>
++#include <filesystem>
++#include <fstream>
++#include <iomanip>
++#include <sstream>
++namespace omsi::routegen::ibis {
++inline std::string number(int n,int width){std::ostringstream o;o<<std::setfill('0')<<std::setw(width)<<n;return o.str();}
++inline std::string folder(std::string_view mapname){return "Feditor_"+std::to_string(service::hash(mapname));}
++template<class Utf8> bool export_codes(const std::filesystem::path& out,const tt::Hof& h,Utf8 utf8){
++    std::ofstream f(out);if(!f)return false;
++    f<<"linea,codice_linea_IBIS,codice_percorso,codice_destinazione,destinazione,sequenza,fermata\n";
++    std::map<int,std::string> terms;for(const auto& t:h.termini)terms[t.code]=utf8(t.ident);
++    for(const auto& t:h.trips)for(std::size_t i=0;i<t.stops.size();++i)
++        f<<service::csv(utf8(t.line))<<','<<number(t.code/100,3)<<','<<number(t.code%100,2)<<','<<number(t.terminus,3)<<','<<service::csv(terms[t.terminus])<<','<<i<<','<<service::csv(utf8(t.stops[i]))<<'\n';
++    f.flush();return bool(f);
++}
++// Adapter contract: distance is measured along the actual path to the next stop.
++// Each call corresponds to one telemetry sample; state is reset when route/stop changes.
++// No automatic skip: if GPS jumps or vehicle passes without stopping, the caller decides.
++struct AnnounceInput {int trip=0,stop=0;double distance_m=1e9,speed_kmh=0;bool doors=false,terminal=false,departure_known=false;int departure_min=0;};
++struct AnnounceState {int trip=-1,stop=-1;bool approaching=false,arrived=false,departed=false;};
++struct AnnounceResult {bool next=false,arrival=false,departure=false;int departure_min=0;};
++inline AnnounceResult update(AnnounceState& state,const AnnounceInput& i) {
++    if(state.trip!=i.trip||state.stop!=i.stop)state={i.trip,i.stop,false,false,false};
++    AnnounceResult r;if(!std::isfinite(i.distance_m)||!std::isfinite(i.speed_kmh)||i.distance_m<0)return r;
++    if(!state.approaching&&!state.arrived&&i.distance_m<=150&&i.distance_m>15&&i.speed_kmh>1){r.next=true;state.approaching=true;}
++    if(!state.arrived&&i.distance_m<=15&&i.speed_kmh<=2&&i.doors){r.arrival=true;state.arrived=true;state.approaching=true;}
++    if(state.arrived&&!state.departed&&i.doors&&i.terminal&&i.departure_known&&i.departure_min>=0&&i.departure_min<2880){r.departure=true;r.departure_min=i.departure_min;state.departed=true;}
++    return r;
++}
++inline std::string spoken_time(int mins){return "Prossima partenza alle ore "+std::to_string((mins/60)%24)+" e "+number(mins%60,2)+".";}
++}
+diff --git a/src/routegen/osm_data.cpp b/src/routegen/osm_data.cpp
+--- a/src/routegen/osm_data.cpp
++++ b/src/routegen/osm_data.cpp
+@@ -18,6 +18,7 @@
+ #include <cstring>
+ #include <ctime>
+ #include <fstream>
++#include <iterator>
+ #include <functional>
+ #include <locale>
+ #include <map>
+@@ -606,6 +607,69 @@
+ }
+ } // namespace
+ 
++// Keep the helper next to the executable; no shell command or API key on command line.
++bool fetch_history(const std::vector<Box>& boxes, OsmData& d, const fs::path& cache,
++                   const Options& opt, Job& job, std::string& report, std::string& err) {
++    if (boxes.empty()) { err = "Historical area is empty"; return false; }
++    Box b = boxes.front();
++    for (const auto& x : boxes) {
++        b.s = (std::min)(b.s,x.s); b.w = (std::min)(b.w,x.w);
++        b.n = (std::max)(b.n,x.n); b.e = (std::max)(b.e,x.e);
++    }
++    wchar_t exe[32768]{};
++    const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
++    if (!n || n >= std::size(exe)) { err = "Cannot find Feditor executable"; return false; }
++    const fs::path folder = fs::path(exe).parent_path() / "tools" / "historical";
++    const fs::path script = folder / "history_fetch.py";
++    const fs::path frozen = folder / "history_fetch" / "history_fetch.exe";
++    const bool portable = fs::exists(frozen);
++    const auto dir = fs::absolute(cache / "history" / (std::to_string(opt.historical_year) + "_" +
++         std::to_string(GetCurrentProcessId()) + "_" + std::to_string(GetTickCount64())));
++    std::error_code ec;
++    fs::create_directories(dir, ec);
++    if (ec || (!portable && !fs::exists(script))) { err = "Missing historical tool or cannot create cache"; return false; }
++    const auto input = dir / "request.json", output = dir / "snapshot.json";
++    std::ostringstream json;
++    json.imbue(std::locale::classic());
++    json.precision(12);
++    json << "{\"year\":" << opt.historical_year << ",\"bbox\":[" << b.w << ',' << b.s << ',' << b.e << ',' << b.n
++         << "],\"archive_url\":\"";
++    for (const unsigned char c : opt.historical_archive_url) {
++        if (c == '"' || c == '\\') json << '\\' << static_cast<char>(c);
++        else if (c >= 32) json << static_cast<char>(c);
++    }
++    json << "\"}";
++    if (!(std::ofstream(input, std::ios::binary) << json.str())) { err = "Cannot write history request"; return false; }
++    std::wstring cmd = portable ? L"\"" + frozen.wstring() + L"\"" : L"python.exe \"" + script.wstring() + L"\"";
++    cmd += L" \"" + input.wstring() + L"\" \"" + output.wstring() + L"\"";
++    STARTUPINFOW si{}; si.cb = sizeof(si);
++    PROCESS_INFORMATION pi{};
++    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
++        err = portable ? "Cannot start bundled historical downloader." : "Python not found. Install Python and add it to PATH."; return false;
++    }
++    CloseHandle(pi.hThread);
++    DWORD wait = WAIT_TIMEOUT;
++    while ((wait = WaitForSingleObject(pi.hProcess, 200)) == WAIT_TIMEOUT) {
++        if (job.cancelled()) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); CloseHandle(pi.hProcess); return false; }
++    }
++    DWORD code = 1;
++    GetExitCodeProcess(pi.hProcess, &code);
++    CloseHandle(pi.hProcess);
++    const auto read = [](const fs::path& p) {
++        std::ifstream in(p, std::ios::binary);
++        return std::string(std::istreambuf_iterator<char>(in), {});
++    };
++    if (wait != WAIT_OBJECT_0 || code != 0) {
++        err = read(dir / "snapshot.error.txt");
++        if (err.empty()) err = "History download failed; see historical setup instructions.";
++        return false;
++    }
++    report = read(dir / "snapshot.report.json");
++    if (report.empty() || !parse_osm_json(read(output), d)) { err = "Invalid historical snapshot"; return false; }
++    job.note("Historical snapshot: " + std::to_string(opt.historical_year) + " (source report in map folder)");
++    return true;
++}
++
+ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path& cache, std::string& all_err, Job& job,
+                     const std::function<void(int, int)>& progress) {
+     std::error_code ec;
+diff --git a/src/routegen/osm_data.hpp b/src/routegen/osm_data.hpp
+--- a/src/routegen/osm_data.hpp
++++ b/src/routegen/osm_data.hpp
+@@ -65,6 +65,10 @@
+ [[nodiscard]] bool fetch_features(const std::vector<Box>& boxes, OsmData& d, const std::filesystem::path& cache,
+                                   std::string& err, Job& job, const std::function<void(int, int)>& progress);
+ 
++// Exact-date history adapter. report receives source/provenance JSON.
++[[nodiscard]] bool fetch_history(const std::vector<Box>& boxes, OsmData& d, const std::filesystem::path& cache,
++                                 const Options& opt, Job& job, std::string& report, std::string& err);
++
+ // The places a city's name may mean (one per country and region, the best known first).
+ struct CityHit {
+     std::string name; // "Córdoba, Argentina"
+diff --git a/src/routegen/route_map_gen.cpp b/src/routegen/route_map_gen.cpp
+--- a/src/routegen/route_map_gen.cpp
++++ b/src/routegen/route_map_gen.cpp
+@@ -21,6 +21,12 @@
+ #include "routegen/crossing_fit.hpp"
+ #include "routegen/cross_case.hpp"
+ #include "routegen/art.hpp"
++#include "routegen/auto_area.hpp"
++#include "routegen/historical_operators.hpp"
++#include "routegen/city_events.hpp"
++#include "routegen/versilia_assets.hpp"
++#include "routegen/service_events.hpp"
++#include "routegen/duty_plan.hpp"
+ #include "routegen/signs.hpp"
+ #include "omsi/street_tools.hpp"
+ #include "routegen/photo_read.hpp"
+@@ -290,6 +296,9 @@
+     bool depot = false;      // the depot: nobody gets on or off
+     bool start_only = false; // not a stop: where a map without a line puts the player's bus
+     TileKey tile{};
++    std::string bay_key; // separate terminal stand for selected line
++    int bay_num=0;
++    int verdi_platform=0; // explicit mapped platform ref, not the schematic photo position
+     int plat = 0, plat_len = 0; // a Metrobus' station: its platform's width (dm) and length (m); 0: no room for one
+ };
+ 
+@@ -302,6 +311,7 @@
+     std::vector<std::pair<int, int>> stops; // (step, index into Gen::stops)
+     std::vector<int> stops_at; // as raw_at, of each of `stops`; -1 not known
+     double before = 0, whole = 0; // metres of its real way before what the map has of it, and of all of it (0 not known)
++    bool at_deviated = false; // this direction actually received a validated simulation detour
+     bool nearby = false;
+     int depot = 0;         // an empty way: 1 from the depot to where a line begins, 2 from where it ends back to it
+     bool crossing = false; // (a line that only crosses the streets there are)
+@@ -318,6 +328,8 @@
+     Palette pal;
+     bool left_hand = false;
+     bool british = false;    // Britain's marks at the crossings, the zebras and the stops
++    bool historical_lucca_2007 = false;
++    bool industrial_traffic = false; // modest truck weighting, only if mapped logistics are found
+     bool far_lights = false; // the Americas: traffic lights past the crossing too
+     std::vector<Route> routes;
+     std::vector<TileKey> tiles; // in the route's order
+diff --git a/src/routegen/route_map_gen_build.inc.cpp b/src/routegen/route_map_gen_build.inc.cpp
+--- a/src/routegen/route_map_gen_build.inc.cpp
++++ b/src/routegen/route_map_gen_build.inc.cpp
+@@ -1922,6 +1922,21 @@
+     std::vector<std::pair<std::string, V2d>> all;
+     for (const auto& [id, n] : osm.nodes)
+         if (!n.tags.empty() && tag(n.tags, "highway") == "bus_stop") all.push_back({tag(n.tags, "name"), fr.to_plane(n.lat, n.lon)});
++    std::map<int,std::vector<V2d>> verdi_refs;
++    if(opt.auto_area&&!opt.historical_year){
++        for(const auto& [id,n]:osm.nodes){
++            if(!verdi::is_terminal(tag(n.tags,"name")))continue;
++            if(tag(n.tags,"public_transport")!="platform"&&tag(n.tags,"highway")!="bus_stop")continue;
++            int k=verdi::number(tag(n.tags,"local_ref"));if(!k)k=verdi::number(tag(n.tags,"ref"));
++            if(k)verdi_refs[k].push_back(fr.to_plane(n.lat,n.lon));
++        }
++        for(const auto& [id,w]:osm.ways){
++            if(!verdi::is_terminal(tag(w.tags,"name"))||tag(w.tags,"public_transport")!="platform")continue;
++            int k=verdi::number(tag(w.tags,"local_ref"));if(!k)k=verdi::number(tag(w.tags,"ref"));if(!k)continue;
++            V2d p{};int n=0;for(auto id:w.nodes)if(auto node=osm.nodes.find(id);node!=osm.nodes.end()){p=p+fr.to_plane(node->second.lat,node->second.lon);++n;}
++            if(n)verdi_refs[k].push_back(p*(1./n));
++        }
++    }
+     int made_up = 0;
+     for (auto& r : routes) {
+         const double kerb = left_hand ? -1.0 : 1.0;
+@@ -2072,9 +2087,67 @@
+             if (run + c.s - last < (r.crossing ? 25 : 60) && len(here - was) < (r.crossing ? 25 : 60)) continue;
+             last = run + c.s;
+             was = here;
+-            int id = -1;
+-            for (std::size_t i = 0; i < stops.size(); ++i)
+-                if (stops[i].edge == st.edge && stops[i].fwd == st.fwd && std::fabs(stops[i].s - c.s) < 30) id = static_cast<int>(i);
++            int id = -1, bay_num=0;
++            int verdi_platform=0;
++            const bool verdi_origin=opt.auto_area&&!opt.historical_year&&verdi::photo_period(opt.event_date)&&!r.crossing&&!place&&!r.depot&&(&c==&cand.front())&&verdi::is_terminal(c.name);
++            if(verdi_origin){
++                const int target=verdi::stand(r.v.ref,r.v.turn);
++                if(target){
++                    if(auto points=verdi_refs.find(target);points!=verdi_refs.end()){
++                        double best=14,chosen=0;
++                        for(auto p:points->second)for(double q=6;q<=e.length-6;q+=1){
++                            if(std::fabs(q-c.s)>50)continue;
++                            const auto [v,d]=laid(st,q);
++                            if(dot(p-v,right_of(d))*kerb<0)continue;
++                            const double dist=len(p-v);if(dist<best){best=dist;chosen=q;}
++                        }
++                        if(best<14){
++                            bool clash=false;
++                            for(std::size_t j=0;j<stops.size();++j){const auto& old=stops[j];if(old.edge!=st.edge||old.fwd!=st.fwd)continue;
++                                if(old.verdi_platform==target&&std::fabs(old.s-chosen)<12)id=static_cast<int>(j);
++                                else if(std::fabs(old.s-chosen)<12)clash=true;
++                            }
++                            if(id>=0||!clash){c.s=chosen;verdi_platform=target;}
++                        }
++                    }
++                    if(!verdi_platform)job.note("Piazzale Verdi reference terminal "+std::to_string(target)+": no verified reachable matching platform, original stop retained.");
++                }
++            }
++            const bool az=opt.auto_area&&!opt.historical_year&&!r.crossing&&!place&&!r.v.ref.empty()&&(azeglio_stop(c.name)||azeglio_stop(e.name));
++            const std::string bay_key=az?r.v.ref+"|"+c.name:std::string{};
++            if(az) {
++                std::vector<double> occupied;
++                int nearest=-1;double dist=1e9;
++                for(std::size_t i=0;i<stops.size();++i) if(stops[i].edge==st.edge&&stops[i].fwd==st.fwd) {
++                    const auto& old=stops[i];
++                    occupied.push_back(old.s);
++                    if(old.bay_key==bay_key&&std::fabs(old.s-c.s)<=50)id=static_cast<int>(i);
++                    if(std::fabs(old.s-c.s)<dist){dist=std::fabs(old.s-c.s);nearest=static_cast<int>(i);}
++                }
++                if(id<0){
++                    double chosen=-1;
++                    // Each bay remains on the existing routed edge; no fictional connector paths.
++                    for(int attempt=0;attempt<5;++attempt){
++                        const double q=pick_bus_bay(c.s,e.length,occupied);if(q<0)break;
++                        const double along=st.fwd?q:e.length-q;
++                        const Piece* pc=&e.pieces.front();for(const auto& p:e.pieces)if(p.s0<=along)pc=&p;
++                        if(pc->kind==0&&std::fabs(pc->radius)<.01&&along-pc->s0>=10&&pc->s0+pc->length-along>=10){
++                            chosen=q;break;
++                        }
++                        occupied.push_back(q);
++                    }
++                    if(chosen>=0){
++                        c.s=chosen;
++                        bay_num=1;for(const auto& old:stops)bay_num=(std::max)(bay_num,old.bay_num+1);
++                    }else if(nearest>=0&&dist<30){
++                        id=nearest;
++                        job.note("Azeglio: not enough straight road to separate line "+r.v.ref+"; shared stop retained.");
++                    }else job.note("Azeglio: insufficient safe geometry for a marked separate stand; original stop retained.");
++                }
++            }else if(!verdi_platform){
++                for (std::size_t i = 0; i < stops.size(); ++i)
++                    if (stops[i].edge == st.edge && stops[i].fwd == st.fwd && std::fabs(stops[i].s - c.s) < 30) id = static_cast<int>(i);
++            }
+             if (id < 0) {
+                 Stop s;
+                 s.edge = st.edge;
+@@ -2094,6 +2167,8 @@
+                         }
+                     }
+                 }
++                if(verdi_platform){s.verdi_platform=verdi_platform;s.name+=" - Terminal "+std::to_string(verdi_platform);}
++                if(bay_num){s.bay_num=bay_num;s.bay_key=bay_key;s.name+=" - Stallo "+std::to_string(bay_num);job.note("Azeglio: simulated separate stand "+std::to_string(bay_num)+" for line "+r.v.ref);}
+                 const auto [q, d] = laid(st, s.s);
+                 s.p = q + right_of(d) * (kerb * (e.cls.road_half() - 0.4));
+                 fr.tile_of(s.p, s.tile.first, s.tile.second);
+@@ -2153,6 +2228,14 @@
+             continue;
+         }
+         if (s.bare) continue;
++        if(opt.auto_area&&!opt.historical_year&&!deck&&!e.cls.bus_lane&&e.cls.lane_dm>=27&&std::fabs(pc->radius)<.01&&q-pc->s0>=10&&pc->s0+pc->length-q>=10) {
++            const bool right=(s.fwd?1.0:-1.0)*kerb>0;
++            const int park=right?e.cls.park_r_dm:e.cls.park_l_dm,cyc=right?e.cls.cyc_r_dm:e.cls.cyc_l_dm;
++            const double grade=std::fabs(spot(e,q+9).z-spot(e,q-9).z);
++            const auto bay=sco_dir/"versilia_bus_bay.sco";
++            if(park==0&&cyc==0&&grade<.15&&fs::exists(bay,ec))
++                put(t,bay,s.p-out*(e.cls.lane_dm*.05-.4),zup+.025,hd,{},0,up);
++        }
+         const int walk_dm = ((s.fwd ? 1.0 : -1.0) * kerb > 0) ? e.cls.side_r_dm : e.cls.side_l_dm;
+         // a Metrobus' station: its platform on the ground between the bus road and what runs beside it, where there is any
+         const int plat = s.plat;
+@@ -2170,6 +2253,10 @@
+         const bool walk = walk_dm >= 10 || plat > 0;
+         const double top = (plat ? kStationTop : walk ? 0.25 : 0.0) + zup;
+         const double room = plat ? plat * 0.1 : walk ? walk_dm * 0.1 : 3.0;
++        if(s.verdi_platform&&!deck&&(walk_dm>=15||plat>=15)){
++            const auto marker=sco_dir/("verdi_terminal_"+std::to_string(s.verdi_platform)+".sco");
++            if(fs::exists(marker,ec))put(t,marker,s.p+out*1.1+d*3,top,hd,{},0,up);
++        }
+         put(t, gen / "people_standing_small.sco", s.p + out * (0.4 + room * 0.6) - d * 4.0, top - lean * 4.0, hd, {}, 0, up);
+         if (plat && s.plat_len > 30) put(t, gen / "people_standing_small.sco", s.p + out * (0.4 + room * 0.6) - d * 13.0, top - lean * 13.0, hd, {}, 0, up);
+         if (have_sign) {
+@@ -2313,6 +2400,7 @@
+         std::vector<int> minutes; // of its profiles
+     };
+     std::map<int, Real> real; // trip ->
++    std::set<std::string> deviated_trips;
+     DepotTrips way;           // the empty ones
+     std::set<std::pair<int, int>> goes_on; // trips that are parts of one way: (this one, the next)
+     std::set<int> broken; // crossings
+@@ -2468,6 +2556,7 @@
+         tr.path = d.root / (nm + ".ttr");
+         tt::Trip tp;
+         tp.name = nm;
++        if(r.at_deviated&&!r.depot)deviated_trips.insert(tp.name);
+         tp.path = d.root / (nm + ".ttp");
+         tp.track_name = nm;
+         tp.line = to_ansi(r.v.ref.empty() ? line : r.v.ref);
+@@ -2729,9 +2818,80 @@
+     }
+     write_trains(d, names, first_path);
+     SetLastError(0);
+-    if (!tt::save_ttdata(d)) not_written("TTData");
++    const bool timetable_saved=tt::save_ttdata(d);
++    if (!timetable_saved) not_written("TTData");
+     else if (tt::write_map_hof(map_dir, map_dir / (map_dir.filename().wstring() + L".hof")))
+         job.note(tr_lit("Se creó el archivo .hof del mapa (destinos y paradas): copialo a la carpeta de tu bus."));
++    if(timetable_saved&&opt.auto_area&&!part){
++        std::set<std::string> road,gtfs,empty;
++        for(const auto& [line,trips]:trips_of)road.insert(line);
++        for(const auto& [i,item]:real)gtfs.insert(d.trips[static_cast<std::size_t>(i)].name);
++        for(const auto& [stop,i]:way.out)empty.insert(d.trips[static_cast<std::size_t>(i)].name);
++        for(const auto& [stop,i]:way.home)empty.insert(d.trips[static_cast<std::size_t>(i)].name);
++        const auto duties=duty::plan(d,road,gtfs,empty);
++        const std::string announcement_folder=ibis::folder(path_utf8(fs::absolute(map_dir)));
++        // A separate generated HOF per depot, retaining the exact timetable names.
++        // Never replace a hand-made HOF in a bus folder.
++        tt::HofMap hm;
++        if(tt::read_hof_map(map_dir,hm)){
++            auto h=tt::suggest_hof(opt.omsi_root,hm,nullptr,announcement_folder,"");
++            // The HOF [name] is the second value of [aigroup_depot] in ailists,
++            // not the timetable's tour group name.
++            auto depot_names=hm.depots;
++            if(depot_names.empty())depot_names.push_back(h.name);
++            (void)ibis::export_codes(map_dir/"feditor_ibis.csv",h,[](const std::string& s){return tt::hof_utf8(s);});
++            std::error_code e;auto veh_root=fs::weakly_canonical(opt.omsi_root/"Vehicles",e);
++            std::vector<fs::path> targets;
++            // Each configured depot may use a different installed vehicle model.
++            if(opt.ai_map.empty())for(const auto& dep:depots()){
++                std::error_code x;auto file=fs::weakly_canonical(opt.omsi_root/fs::u8path(dep.bus),x);
++                if(x||e||!fs::is_regular_file(file,x)||file.extension()!=".bus")continue;
++                auto rel=file.lexically_relative(veh_root);
++                if(rel.empty()||*rel.begin()==".."||rel.begin()==rel.end())continue;
++                auto target=file.parent_path();
++                if(std::find(targets.begin(),targets.end(),target)==targets.end())targets.push_back(target);
++            }
++            int counter=0,installed=0;
++            for(const auto& name:depot_names){
++                h.name=name;const auto file=map_dir/"Feditor_HOF"/(announcement_folder+"_"+std::to_string(++counter)+".hof");
++                if(tt::write_hof(h,file)){
++                    std::vector<fs::path> safe_targets;
++                    for(const auto& target:targets){
++                        bool conflict=false;std::error_code ec;
++                        for(fs::directory_iterator it(target,ec),end;!ec&&it!=end;it.increment(ec)){
++                            if(it->path().extension()!=".hof"||it->path().filename()==file.filename())continue;
++                            tt::Hof other;
++                            if(tt::read_hof(it->path(),other)&&other.name==h.name){conflict=true;break;}
++                        }
++                        if(!conflict&&!ec)safe_targets.push_back(target);
++                    }
++                    installed+=tt::install_hof(file,safe_targets,false).done;
++                }
++            }
++            job.note("Generated HOFs: "+std::to_string(counter)+"; installed copies: "+std::to_string(installed)+". IBIS codes: feditor_ibis.csv.");
++        }else job.note("HOF export unavailable; timetable could not be reread.");
++        if(duty::write(map_dir,duties,d,deviated_trips,!opt.historical_year,opt.event_date)){
++            job.note("Turni macchina, autista e annunci: "+std::to_string(duties.legs.size())+" corse esportate (feditor_turni.html).");
++            // Generate reusable clips using the local Windows Italian SAPI voice; no cloud requests.
++            wchar_t exe[32768]{};const DWORD n=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
++            const auto ps=fs::path(exe).parent_path()/"tools"/"historical"/"announcements.ps1";
++            std::error_code ec;
++            if(n&&n<std::size(exe)&&fs::exists(ps,ec)){
++                job.set("Generating Italian announcements");
++                std::wstring cmd=L"powershell.exe -NoProfile -NonInteractive -File \""+ps.wstring()+L"\" -MapDir \""+fs::absolute(map_dir).wstring()+L"\" -OmsiRoot \""+fs::absolute(opt.omsi_root).wstring()+L"\" -HofFolder \""+std::wstring(announcement_folder.begin(),announcement_folder.end())+L"\"";
++                STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
++                if(CreateProcessW(nullptr,cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi)){
++                    CloseHandle(pi.hThread);DWORD wait=WAIT_TIMEOUT;int ticks=0;
++                    while((wait=WaitForSingleObject(pi.hProcess,200))==WAIT_TIMEOUT){
++                        if(job.cancelled()||++ticks>3000){TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,5000);break;}
++                    }
++                    DWORD code=1;GetExitCodeProcess(pi.hProcess,&code);CloseHandle(pi.hProcess);
++                    if(wait==WAIT_OBJECT_0&&code==0)job.note("Annunci WAV generati (Annunci_Feditor).");
++                    else job.note("WAV not fully generated; check Italian SAPI voice, permissions and Annunci_Feditor/stato.txt. Text manifest remains available.");
++                }else job.note("Windows speech generator unavailable; text manifest remains available.");
++            }
++        }else job.note("Unable to export duty/announcement files.");
++    }
+     if (!broken.empty()) {
+         char b[200];
+         std::snprintf(b, sizeof(b), tr_lit("En %d cruces la línea no encontró por dónde seguir: el viaje usa el tramo más largo."), static_cast<int>(broken.size()));
+@@ -2753,12 +2913,13 @@
+                                                         {"vehicles\\Opel_Manta_B\\ai_opel_manta_b.ovh", 10}, {"vehicles\\Citr_BX\\BX.ovh", 40},
+                                                         {"vehicles\\MB_T1\\ai_mb_t1_kasten.ovh", 10}};
+     for (const auto& [p, n] : kCars)
+-        if (fs::exists(opt.omsi_root / p, ec)) f << p << "\t" << n << "\r\n";
++        if (fs::exists(opt.omsi_root / p, ec)) f << p << "\t" << (industrial_traffic&&std::string_view(p).find("MAN_F90")!=std::string_view::npos?35:n) << "\r\n";
+     f << "[end]\r\n\r\n";
+     // one depot per kind of bus; every tour of the timetable names its line's
+     int fleet = 0;
++    const std::string map_hof_name=opt.auto_area&&opt.ai_map.empty()?ibis::folder(path_utf8(fs::absolute(map_dir))):"Grundorf";
+     for (const auto& d : depots()) {
+-        f << "\r\n[aigroup_depot]\r\n" << d.name << "\r\nGrundorf\r\n\r\n\r\n[aigroup_depot_typgroup_2]\r\n" << to_ansi(d.bus) << "\r\n";
++        f << "\r\n[aigroup_depot]\r\n" << d.name << "\r\n" << map_hof_name << "\r\n\r\n\r\n[aigroup_depot_typgroup_2]\r\n" << to_ansi(d.bus) << "\r\n";
+         for (int i = 0; i < 24; ++i, ++fleet) f << 2530 + fleet << "\tGRN-V " << 30 + fleet << "\r\n";
+         f << "[end]\r\n\r\n";
+     }
+@@ -2776,7 +2937,8 @@
+     std::ofstream d(map_dir / "unsched_trafficdens.txt", std::ios::binary | std::ios::trunc);
+     d << "\t[group]\r\n\t<aigroup-name>\r\n\t<density factor>\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n[set_day_of_week]\r\n0\r\n";
+     constexpr std::pair<double, double> kDay[] = {{0, 0.1}, {4, 0.05}, {6, 0.35}, {7.5, 0.6}, {9.5, 0.45}, {15, 0.45}, {17.5, 0.6}, {20, 0.35}, {24, 0.1}};
+-    for (const auto& [h, v] : kDay) d << "\r\n[trafficdensity]\r\n" << h << "\r\n" << v << "\r\n";
++    const bool summer=opt.auto_area&&opt.dynamic_services&&opt.event_date.size()==10&&(opt.event_date.substr(3,2)=="06"||opt.event_date.substr(3,2)=="07"||opt.event_date.substr(3,2)=="08");
++    for (const auto& [h, v] : kDay) d << "\r\n[trafficdensity]\r\n" << h << "\r\n" << (summer&&h>=9&&h<=20?v*1.12:v) << "\r\n";
+ }
+ 
+ void Gen::send_strays(map::MapTileData& t) {
+@@ -2899,10 +3061,131 @@
+         std::error_code xec; // (before anything is downloaded)
+         if (fs::exists(map_dir, xec)) return fail(tr_lit("Ya existe un mapa con ese nombre de carpeta"));
+     }
++    const bool auto_area = opt.auto_area && !opt.lines.empty() && !is_place(opt.lines.front());
++    const bool historical_line = auto_area && opt.historical_year;
++    if (auto_area) {
++        opt.only_route = false;
++        opt.max_tiles = 0;
++        opt.edits.drop_tiles.clear(); opt.edits.drop.clear(); opt.edits.depot.clear();
++        opt.corridor_m = (std::clamp)(opt.corridor_m, 300.f, 1000.f);
++        opt.auto_site_radius = (std::clamp)(opt.auto_site_radius, 500, 6000);
++        opt.buildings = true;
++        opt.fill_houses = opt.aerials = opt.aerial_crossings = false;
++        opt.textures = 1; opt.decor = 0;
++    }
++    if (opt.historical_year) {
++        if (!historical_line && (opt.lines.size() != 1 || !is_place(opt.lines.front()))) return fail("Historical mode requires an area or automatic route mode.");
++        opt.aerials = opt.aerial_crossings = opt.nearby_lines = opt.real_times = opt.fill_houses = opt.parked = false;
++        opt.decor = 0; opt.textures = 1; opt.gtfs_more.clear(); if (!historical_line) opt.gtfs_zip.clear();
++        opt.ai_map.clear(); opt.ai_depot.clear();
++        job.note("Historical streets: generic scenery and present-day elevation are not historically verified.");
++    }
+     if (!load_routes()) return fail(tr_lit("No se pudo bajar ningún recorrido con calles"));
++    if (auto_area && routes.size()!=opt.lines.size()) return fail("Automatic area: one or more selected routes could not be loaded.");
+     find_country();
+     plan_tiles();
+     if (tiles.empty()) return fail(tr_lit("El recorrido está vacío"));
++    if (auto_area && tiles.size()>1800) return fail("Automatic route too large: use smaller sectors.");
++    std::string historical_report, area_report, err;
++    bool history_prefetched = false;
++    std::vector<AutoSite> sites;
++    if (auto_area) {
++        job.set("Automatic area: locating depots and industrial sites");
++        std::vector<std::vector<V2d>> lines;
++        V2d lo{1e18,1e18}, hi{-1e18,-1e18};
++        for (std::size_t i=0;i<routes.size();++i) {
++            std::vector<V2d> line;
++            if (const auto g=gtfs_shapes.find(i);g!=gtfs_shapes.end()) {
++                for (const auto& q:g->second) line.push_back(fr.to_plane(q.first,q.second));
++            } else {
++                for (const auto id:routes[i].nodes) if (const auto q=osm.nodes.find(id);q!=osm.nodes.end())
++                    line.push_back(fr.to_plane(q->second.lat,q->second.lon));
++            }
++            if (line.size()<2) return fail("Automatic area: missing route geometry");
++            for (const auto p:line) { lo.x=(std::min)(lo.x,p.x); lo.y=(std::min)(lo.y,p.y); hi.x=(std::max)(hi.x,p.x); hi.y=(std::max)(hi.y,p.y); }
++            lines.push_back(std::move(line));
++        }
++        const double pad=opt.auto_site_radius+1000.;
++        Box b; fr.to_latlon(lo-V2d{pad,pad},b.s,b.w);fr.to_latlon(hi+V2d{pad,pad},b.n,b.e);
++        OsmData site_data;
++        if (historical_line) {
++            // The chosen line supplies geographic reference only. Never merge its modern OSM streets.
++            Box historical_box; const double margin=pad+2500.;
++            fr.to_latlon(lo-V2d{margin,margin},historical_box.s,historical_box.w);
++            fr.to_latlon(hi+V2d{margin,margin},historical_box.n,historical_box.e);
++            if (!fetch_history({historical_box},site_data,cache,opt,job,historical_report,err)) return fail(err);
++            history_prefetched=true;
++            for (std::size_t i=0;i<routes.size();++i) {
++                auto& shape=gtfs_shapes[i]; shape.clear();
++                for (const auto p:lines[i]) { double lat=0,lon=0;fr.to_latlon(p,lat,lon);shape.emplace_back(lat,lon); }
++                routes[i].nodes.clear(); routes[i].raw_stops.clear(); routes[i].raw_at.clear();
++            }
++            job.note("Selected route is a geographic reference, not a verified historical service; matched to historical roads.");
++        } else {
++            // Split the discovery query into regional boxes; avoid one giant request for a long route.
++            constexpr double step=.10;
++            for (double s=b.s;s<b.n;s+=step) for (double w=b.w;w<b.e;w+=step) {
++                if (job.cancelled()) return false;
++                const double n=(std::min)(s+step,b.n), e=(std::min)(w+step,b.e);
++                double distance=0; (void)closest_route_point(lines,fr.to_plane((s+n)/2,(w+e)/2),distance);
++                const double halfdiag=len(fr.to_plane(n,e)-fr.to_plane(s,w))*.5;
++                if(distance>pad+halfdiag) continue;
++                char box[160];std::snprintf(box,sizeof(box),"(%.7f,%.7f,%.7f,%.7f)",s,w,n,e);
++                std::string x=box,q="[out:json][timeout:60];(";
++                for (const auto* tagq:{"[amenity=bus_depot]","[depot=bus]","[building=bus_depot]","[industrial=bus_depot]","[landuse=depot][bus=yes]","[landuse=industrial]","[industrial=factory]","[industrial=warehouse]","[industrial=shipyard]","[landuse=plant_nursery]","[building=greenhouse]","[shop=garden_centre]","[amenity=recycling][recycling_type=centre]","[amenity=waste_transfer_station]","[industrial=waste_management]","[industrial=recycling]","[industrial=scrap_yard]","[landuse=landfill]","[amenity=truck_parking]","[amenity=parking][hgv=designated]","[amenity=parking][parking=truck]","[industrial=logistics]","[industrial=transport]","[industrial=truck_depot]","[depot=truck]","[depot=hgv]","[office=logistics]","[building=warehouse]","[name~\"SEA (Ambiente|Risorse)|autotrasport|trasporti eccezionali|logistica\",i]","[operator~\"SEA (Ambiente|Risorse)\",i]"}) q+="nwr"+std::string(tagq)+x+";";
++                q+=");out body;>;out skel qt;";
++                const auto data=overpass(q,err,&job,2);
++                if(data.empty() || !parse_osm_json(data,site_data)) return fail("Automatic site discovery incomplete: "+err);
++            }
++        }
++        auto add_tile=[&](TileKey k) {
++            if(tiles.size()>1800) return;
++            if (tile_order.try_emplace(k,static_cast<int>(tiles.size())).second) tiles.push_back(k);
++        };
++        auto circle=[&](V2d p,double r) { for(const auto& k:tiles_round(fr,p,r)) add_tile(k); };
++        for (const auto& line:lines) for(std::size_t i=1;i<line.size();++i)
++            sample_area_segment(line[i-1],line[i],100,[&](V2d p){circle(p,opt.corridor_m+50);});
++        auto add_site=[&](const Tags& tags,const std::vector<V2d>& points) {
++            const bool depot=auto_bus_depot(tags);
++            if ((!depot && !auto_industrial(tags)) || points.empty()) return;
++            V2d c{};for(auto p:points)c=c+p;c=c*(1./points.size());
++            double distance=0;auto near=closest_route_point(lines,c,distance);
++            double radius=300;for(auto p:points)radius=(std::max)(radius,len(p-c)+150);
++            if(distance>opt.auto_site_radius || radius>2000) return;
++            std::string kind=auto_site_kind(tags);
++            for(auto& old:sites) if(old.kind==kind && len(old.center-c)<100) {
++                if(closed_site(points)&&!closed_site(old.outline)){old.center=c;old.outline=points;}
++                return;
++            }
++            std::string name=tag(tags,"name");if(name.empty())name=tag(tags,"operator");
++            sites.push_back({c,radius,name,depot,kind,closed_site(points)?points:std::vector<V2d>{}});
++            circle(c,radius);
++            sample_area_segment(near,c,100,[&](V2d p){circle(p,400);});
++        };
++        for(const auto& [id,n]:site_data.nodes) if(!n.tags.empty())add_site(n.tags,{fr.to_plane(n.lat,n.lon)});
++        const auto points_of=[&](const OWay& w){std::vector<V2d> p;for(auto id:w.nodes)if(auto n=site_data.nodes.find(id);n!=site_data.nodes.end())p.push_back(fr.to_plane(n->second.lat,n->second.lon));return p;};
++        for(const auto& [id,w]:site_data.ways)add_site(w.tags,points_of(w));
++        for(const auto& [id,r]:site_data.rels){
++            if(!auto_bus_depot(r.tags)&&!auto_industrial(r.tags))continue;
++            std::vector<V2d> p;for(const auto& m:r.members)if(m.type=='w')if(auto w=site_data.ways.find(m.ref);w!=site_data.ways.end()){auto a=points_of(w->second);p.insert(p.end(),a.begin(),a.end());}
++            add_site(r.tags,p);
++        }
++        if (tiles.size()>1800) return fail("Automatic area exceeds 1800 tiles. Split the route into smaller sectors or reduce the radius.");
++        std::ostringstream report;report.imbue(std::locale::classic());
++        report<<"type,name,latitude,longitude,radius_m\n";
++        int depots=0;for(const auto& site:sites){double lat=0,lon=0;fr.to_latlon(site.center,lat,lon);depots+=site.depot;
++            std::string name=site.name;for(auto& c:name)if(c==','||c=='\n'||c=='\r')c=' ';
++            report<<site.kind<<','<<name<<','<<std::setprecision(9)<<lat<<','<<lon<<','<<site.radius<<'\n';}
++        area_report=report.str();
++        if(!depots) job.note("No explicitly tagged bus depot found in the selected area/date.");
++        job.note("Automatic area: "+std::to_string(depots)+" mapped bus depots, "+std::to_string(sites.size()-depots)+" productive sites (industry, shipyards, nurseries, logistics and environmental services), "+std::to_string(tiles.size())+" tiles. Primary depot chosen by reachable roads.");
++        if(history_prefetched) osm=std::move(site_data);
++        else {
++            for(auto& [id,n]:site_data.nodes)osm.nodes.try_emplace(id,std::move(n));
++            for(auto& [id,w]:site_data.ways)osm.ways.try_emplace(id,std::move(w));
++            for(auto& [id,r]:site_data.rels)osm.rels.try_emplace(id,std::move(r));
++        }
++    }
+     job.edit([&](Snapshot& s) { s.tiles_total = static_cast<int>(tiles.size()); });
+ 
+     // streets, houses, trees: one box per tile of the route, a corridor wide
+@@ -2914,7 +3197,6 @@
+         fr.to_latlon({o.x + fr.tile_span(), o.y + fr.tile_span()}, b.n, b.e);
+         boxes.push_back(b);
+     }
+-    std::string err;
+     // streets, heights and aerials come from different servers: all three at once
+     dem = std::make_unique<Dem>(cache / "dem");
+     for (const auto& k : tiles) {
+@@ -2945,6 +3227,8 @@
+     q_all = static_cast<int>((boxes.size() + 5) / 6);
+     tell();
+     auto f_osm = std::async(std::launch::async, [&] {
++        if (history_prefetched) { q_done=q_all.load(); return true; }
++        if (opt.historical_year) return fetch_history(boxes, osm, cache, opt, job, historical_report, err);
+         const bool ok = fetch_features(boxes, osm, cache, err, job, [&](int a, int b) {
+             q_done = a;
+             q_all = b;
+@@ -2960,6 +3244,7 @@
+         log::info("routegen: heights " + std::to_string(secs()) + " s");
+     });
+     auto f_photo = std::async(std::launch::async, [&] {
++        if (opt.historical_year || auto_area) return;
+         parallel(static_cast<int>(tiles.size()), 10, job, [&](int i) {
+             const auto k = tiles[static_cast<std::size_t>(i)];
+             const V2d o = fr.tile_origin(k.first, k.second);
+@@ -2989,7 +3274,111 @@
+     if (job.cancelled()) return false;
+     if (!streets_ok) return fail(err.empty() ? tr_lit("OpenStreetMap no respondió; probá de nuevo en un rato") : err);
+     if (!gtfs_shapes.empty() && !match_gtfs()) return fail(tr_lit("El recorrido no coincide con las calles del mapa"));
++    if(auto_area && routes.size()!=opt.lines.size())return fail("Automatic area: not all routes could be matched to the downloaded roads.");
++    double historical_lat=0,historical_lon=0;
++    fr.to_latlon({0,0},historical_lat,historical_lon);
++    historical_lucca_2007=historical::lucca_2007(opt.historical_year,historical_lat,historical_lon);
++    std::ostringstream operator_report;
++    if(historical_lucca_2007){
++        operator_report<<"anno,azienda,linea_simulata,riferimento_geografico,stato\n";
++        historical::Profile profile;
++        // The current selection only anchors the corridor. Do not retain its
++        // operating company, network, identifiers or timetable as historical facts.
++        for(auto& r:routes)if(!is_place(r.v)){
++            const std::string reference=r.v.ref.empty()?r.v.name:r.v.ref;
++            double route_lon=historical_lon;
++            if(!r.nodes.empty())if(auto n=osm.nodes.find(r.nodes[r.nodes.size()/2]);n!=osm.nodes.end())route_lon=n->second.lon;
++            const auto v=profile.select(reference,r.v.op,opt.historical_operator,route_lon);
++            operator_report<<2007<<','<<service::csv(v.op)<<','<<service::csv(v.ref)<<','<<service::csv(reference)<<','<<service::csv(v.reason)<<'\n';
++            if(auto bus=opt.edits.line_bus.find(reference);bus!=opt.edits.line_bus.end()){
++                const auto chosen=bus->second;opt.edits.line_bus[v.ref]=chosen;
++            }
++            r.v.op=v.op;r.v.ref=v.ref;r.v.network.clear();
++            r.v.name=v.op+" "+v.ref+" - servizio simulato";
++            r.v.whole.clear();r.v.osm_id=0;r.v.gtfs_shape.clear();r.v.gtfs_zip.clear();
++        }
++        opt.real_times=false;opt.nearby_lines=false;opt.auto_at_alerts=false;
++        job.note("2007: CLAP / Lazzi only (simulation profile; no official 2007 timetable or livery claimed).");
++    }
++    std::string at_report;
++    if(auto_area&&!opt.historical_year&&!opt.event_date.empty()&&opt.auto_at_alerts) {
++        job.set("AT: reading official alerts and calculating simulation detours");
++        const auto dir=fs::absolute(cache/"at_alerts"/(std::to_string(GetCurrentProcessId())+"_"+std::to_string(GetTickCount64())));
++        std::error_code ec;fs::create_directories(dir,ec);
++        auto input=dir/"request.tsv", output=dir/"routes.tsv";
++        auto clean=[](std::string t){for(auto& c:t)if(c=='\t'||c=='\n'||c=='\r')c=' ';return t;};
++        std::ofstream out(input,std::ios::binary);out.imbue(std::locale::classic());
++        out<<"date\t"<<clean(opt.event_date)<<'\t'<<clean(opt.event_time)<<'\n';
++        for(const auto& r:routes) {
++            out<<"route\t"<<clean(r.v.ref)<<'\t'<<clean(r.v.place)<<'\t'<<clean(r.v.name)<<'\t'<<clean(r.v.op)<<'\t'<<clean(r.v.gtfs_shape)<<'\t'<<clean(path_utf8(r.v.gtfs_zip.empty()?opt.gtfs_zip:r.v.gtfs_zip))<<'\t';
++            for(auto id:r.nodes)out<<id<<',';
++            out<<'\n';
++        }
++        // Every candidate edge must lie in the generated tile area. Restrict private, tunnel,
++        // service access and restricted junctions, rather than inventing a bus-accessible turn.
++        const auto rrules=read_turn_rules(osm);
++        for(const auto& [id,v]:rrules.at_node)out<<"restricted\t"<<id<<'\n';
++        for(const auto& [id,v]:rrules.over_way)if(auto w=osm.ways.find(id);w!=osm.ways.end())for(auto n:w->second.nodes)out<<"restricted\t"<<n<<'\n';
++        std::set<std::pair<std::int64_t,std::int64_t>> allowed;
++        for(const auto& [id,w]:osm.ways) {
++            if(!drivable(w.tags)||side_way(w.tags)||tag(w.tags,"tunnel")=="yes")continue;
++            bool shut=false;for(auto k:{"access","vehicle","motor_vehicle","bus","psv"})if(tag(w.tags,k)=="private"||tag(w.tags,k)=="no")shut=true;
++            if(shut||!tag(w.tags,"access:conditional").empty()||!tag(w.tags,"motor_vehicle:conditional").empty()||!tag(w.tags,"maxheight").empty()||!tag(w.tags,"maxweight").empty())continue;
++            const int one=one_way_of(w.tags);
++            for(std::size_t j=1;j<w.nodes.size();++j){
++                auto a=osm.nodes.find(w.nodes[j-1]),b=osm.nodes.find(w.nodes[j]);if(a==osm.nodes.end()||b==osm.nodes.end())continue;
++                auto p=fr.to_plane(a->second.lat,a->second.lon),q=fr.to_plane(b->second.lat,b->second.lon);
++                if(!tile_near(p,nullptr,0)||!tile_near(q,nullptr,0)||!tile_near((p+q)*.5,nullptr,0))continue;
++                auto add=[&](auto x,auto y){out<<"edge\t"<<x<<'\t'<<y<<'\t'<<(std::max)(.1,len(p-q))<<'\t'<<clean(tag(w.tags,"name"))<<'\t'<<id<<'\n';allowed.emplace(x,y);};
++                if(one>=0)add(w.nodes[j-1],w.nodes[j]);if(one<=0)add(w.nodes[j],w.nodes[j-1]);
++            }
++        }
++        out.close();
++        wchar_t exe[32768]{};DWORD n=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(std::size(exe)));
++        auto folder=fs::path(exe).parent_path()/"tools"/"historical";
++        auto frozen=folder/"history_fetch"/"history_fetch.exe", script=folder/"history_fetch.py";
++        std::wstring cmd=fs::exists(frozen)?L"\""+frozen.wstring()+L"\"":L"python.exe \""+script.wstring()+L"\"";
++        cmd+=L" --alerts \""+input.wstring()+L"\" \""+output.wstring()+L"\"";
++        STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
++        if(!ec&&out&&n&&n<std::size(exe)&&CreateProcessW(nullptr,cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi)){
++            CloseHandle(pi.hThread);DWORD wait=WAIT_TIMEOUT;int ticks=0;
++            while((wait=WaitForSingleObject(pi.hProcess,200))==WAIT_TIMEOUT){
++                if(job.cancelled()||++ticks>900){TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,5000);break;}
++            }
++            DWORD code=1;GetExitCodeProcess(pi.hProcess,&code);CloseHandle(pi.hProcess);
++            if(job.cancelled())return false;
++            if(wait==WAIT_OBJECT_0&&code==0){
++                std::ifstream rs(output);std::string l;
++                auto rp=output;rp.replace_extension(".report.json");std::ifstream rep(rp,std::ios::binary);
++                at_report=std::string(std::istreambuf_iterator<char>(rep),{});
++                if(!at_report.empty())while(std::getline(rs,l)){
++                    std::istringstream ss(l);std::size_t i; if(!(ss>>i)||i>=routes.size())continue;
++                    std::vector<std::int64_t> path;std::string ids;ss>>ids;std::istringstream is(ids);std::string token;
++                    try{while(std::getline(is,token,','))if(!token.empty())path.push_back(std::stoll(token));}catch(...){continue;}
++                    if(path.size()<2||path.front()!=routes[i].nodes.front()||path.back()!=routes[i].nodes.back())continue;
++                    bool valid=true;for(std::size_t j=1;j<path.size();++j)if(!allowed.count({path[j-1],path[j]})) {
++                        // Existing route edges may be outside the conservative detour edge set.
++                        bool original=false;for(std::size_t k=1;k<routes[i].nodes.size();++k)if(routes[i].nodes[k-1]==path[j-1]&&routes[i].nodes[k]==path[j]){original=true;break;}
++                        if(!original){valid=false;break;}
++                    }
++                    if(valid){routes[i].at_deviated=true;routes[i].nodes=std::move(path);routes[i].raw_at.clear();opt.real_times=false;opt.nearby_lines=false;job.note("AT: simulation detour generated for "+routes[i].v.ref);}
++                }
++            }
++        }
++        if(at_report.empty())job.note("AT alerts not available; no deviation inferred.");
++    }
+     log::info("routegen: data " + std::to_string(secs()) + " s");
++    if (auto_area) {
++        // Keep mapped service roads inside the generated tiles near each depot/industrial site.
++        for(const auto& [id,w]:osm.ways) if(drivable(w.tags) && side_way(w.tags))
++            for(std::size_t i=1;i<w.nodes.size();++i) {
++                const auto a=osm.nodes.find(w.nodes[i-1]),b=osm.nodes.find(w.nodes[i]);
++                if(a==osm.nodes.end()||b==osm.nodes.end())continue;
++                const auto p=(fr.to_plane(a->second.lat,a->second.lon)+fr.to_plane(b->second.lat,b->second.lon))*.5;
++                if(tile_near(p,nullptr,20) && std::any_of(sites.begin(),sites.end(),[&](const AutoSite& s){return len(p-s.center)<=s.radius;}))
++                    opt.edits.add.insert(edit_seg(w.nodes[i-1],w.nodes[i]));
++            }
++    }
+     apply_edits(osm, opt.edits, left_hand); // (once: from here on the streets are as the preview showed them)
+     find_under();
+ 
+@@ -3000,14 +3389,41 @@
+         o.folder = opt.folder;
+         o.friendly = opt.friendly;
+         if (aside) o.into = map_dir.parent_path();
+-        o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri." : "") + "\n" + routes[0].v.name;
++        o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings && !auto_area ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri." : "") + "\n" + routes[0].v.name;
++        if (opt.historical_year) o.description = "Historical map " + std::to_string(opt.historical_year) +
++            " | OSM contributors (ODbL) | see feditor_historical.json. Generic assets and elevation are not historical.";
++        if(historical_line)o.description+=" Selected service is geographic reference only; timetables are simulated.";
++        if(historical_lucca_2007)o.description+=" | CLAP/Lazzi: simulated operator profile";
+         o.world_coordinates = true;
+         const V2d c = fr.tile_origin(tiles[0].first, tiles[0].second) + V2d{fr.tile_span() * 0.5, fr.tile_span() * 0.5};
+         fr.to_latlon(c, o.lat, o.lon);
+         std::string e;
+         const auto cfg = map::create_map_from_template(opt.omsi_root, o, &e);
+         if (cfg.empty()) return fail(e);
++        if (opt.historical_year &&
++            !(std::ofstream(map_dir / "feditor_historical.json", std::ios::binary) << historical_report))
++            return fail("Cannot save historical source report");
++        if(historical_lucca_2007 &&
++            !(std::ofstream(map_dir/"feditor_operatori_2007.csv",std::ios::binary)<<operator_report.str()))
++            return fail("Cannot save historical operators report");
++        if (auto_area && !(std::ofstream(map_dir/"feditor_auto_area.csv",std::ios::binary)<<area_report))
++            return fail("Cannot save automatic area site report");
++        if(!at_report.empty() && !(std::ofstream(map_dir/"feditor_at_alerts.json",std::ios::binary)<<at_report))
++            return fail("Cannot save AT alert report");
++        if(auto_area&&!opt.event_date.empty()) {
++            std::ofstream event_file(map_dir/"feditor_evento.txt",std::ios::binary);
++            std::string date=opt.event_date; for(auto& c:date) if(c=='\n'||c=='\r') c=' ';
++            event_file<<"Data evento: "<<date<<'\n';
++            for(const auto& event:city_events) if(event.date==opt.event_date) {
++                event_file<<event.name<<" | "<<event.city<<" | "<<event.area<<" | "<<event.time<<'\n'
++                    <<"Il calendario non dimostra chiusure. Controllare feditor_at_alerts.json se disponibile.\nFonte: "<<event.source<<"\nAvvisi bus: "<<bus_alert_source<<'\n';
++                job.note(std::string(event.name)+": "+std::string(event.time));
++            }
++            if(!event_count_on(opt.event_date))event_file<<"Nessun evento registrato nel calendario locale.\n";
++            if(!event_file)return fail("Cannot save event report");
++        }
+         patch_global();
++        industrial_traffic=std::any_of(sites.begin(),sites.end(),[](const AutoSite& s){return s.kind=="logistics"||s.kind=="sea"||s.kind=="waste";});
+         write_ai();
+         auto g = map::load_global_map(cfg);
+         if (!g) return fail(tr_lit("No se pudo leer el mapa recién creado"));
+@@ -3062,7 +3478,7 @@
+         if (!job.cancelled()) keep_net(key);
+     }
+     inner = inner_edges(net);
+-    city_lights(cache);
++    if (!opt.historical_year) city_lights(cache);
+     tone_streets();
+     log::info("routegen: crossings judged " + std::to_string(secs()) + " s");
+     if (job.cancelled()) return false;
+@@ -3177,6 +3593,192 @@
+         return true;
+     }
+     if (picture.valid()) picture.get();
++    // Original illustrative production scenery only in explicitly mapped sites;
++    // no invented reconstruction or obstruction of the bus route.
++    struct ProductionPlacement { V2d p; fs::path file; };
++    std::map<TileKey,std::vector<ProductionPlacement>> production;
++    if(auto_area&&!cross_only) {
++        const bool boat_ok=versilia::save_static(sco_dir,"versilia_scaffold",versilia::shipyard());
++        const bool nursery_ok=versilia::save_static(sco_dir,"versilia_nursery",versilia::nursery());
++        const bool transport_ok=versilia::save_static(sco_dir,"versilia_boat_transport",versilia::transport());
++        const bool logistics_ok=versilia::save_static(sco_dir,"versilia_logistics",versilia::logistics_truck());
++        const bool refuse_ok=versilia::save_static(sco_dir,"versilia_refuse",versilia::refuse_truck());
++        const bool sweeper_ok=versilia::save_static(sco_dir,"versilia_sweeper",versilia::sweeper());
++        const bool recycle_ok=versilia::save_static(sco_dir,"versilia_recycling",versilia::recycle_yard());
++        (void)versilia::save_static(sco_dir,"versilia_bus_bay",versilia::bus_bay());
++        std::set<int> verdi_signs;
++        for(const auto& s:stops)if(s.verdi_platform)verdi_signs.insert(s.verdi_platform);
++        for(int n:verdi_signs)if(!versilia::save_static(sco_dir,"verdi_terminal_"+std::to_string(n),versilia::terminal_sign(n)))job.note("Piazzale Verdi marker export failed.");
++        const bool stall_ok=versilia::save_static(sco_dir,"versilia_rione",versilia::rione_stall());
++        // Strict checks for the new objects: no road, no water/building, all samples in generated tiles.
++        auto add_safe=[&](V2d center,const fs::path& file,double hx,double hy,const std::vector<V2d>& outline){
++            TileKey k;fr.tile_of(center,k.first,k.second);if(!tile_order.count(k))return false;
++            for(double dx=-hx;dx<=hx+.01;dx+=hx)for(double dy=-hy;dy<=hy+.01;dy+=hy){
++                const auto q=center+V2d{dx,dy};
++                if(road_gap(q)<3||area_at(q,3u)>=0||!tile_near(q,nullptr,0)||(closed_site(outline)&&!inside_site(outline,q)))return false;
++            }
++            for(const auto& [key,items]:production)for(const auto& p:items)if(len(p.p-center)<15)return false;
++            production[k].push_back({center,file});return true;
++        };
++        const bool line21=std::any_of(routes.begin(),routes.end(),[](const auto& r){return r.v.ref=="21";});
++        const bool night_ok=line21&&boat_ok&&transport_ok&&versilia::save_night(sco_dir,"versilia_night","versilia_scaffold","versilia_boat_transport");
++        for(const auto& site:sites) {
++            if(site.kind=="logistics"||site.kind=="sea"||site.kind=="waste"){
++                bool placed=false;
++                const auto file=sco_dir/(site.kind=="logistics"?"versilia_logistics.sco":site.kind=="sea"?"versilia_refuse.sco":"versilia_recycling.sco");
++                const bool ready=site.kind=="logistics"?logistics_ok:site.kind=="sea"?refuse_ok:recycle_ok;
++                const double hx=site.kind=="waste"?4.6:1.55,hy=site.kind=="waste"?3.2:4.7;
++                if(ready){
++                    placed=add_safe(site.center,file,hx,hy,site.outline);
++                    if(!placed&&closed_site(site.outline))for(double dx:{-6.,6.,-12.,12.})if(!placed)placed=add_safe(site.center+V2d{dx,0},file,hx,hy,site.outline);
++                }
++                if(site.kind=="sea"&&sweeper_ok&&closed_site(site.outline)){
++                    for(double dx:{-16.,16.,-22.,22.})if(add_safe(site.center+V2d{dx,0},sco_dir/"versilia_sweeper.sco",1.5,2.7,site.outline))break;
++                }
++                if(!placed)job.note("Logistics/environmental scenery left unplaced: "+site.name);
++                continue;
++            }
++            if(site.kind!="shipyard"&&site.kind!="nursery")continue;
++            auto file=sco_dir/(site.kind=="shipyard"?"versilia_scaffold.sco":"versilia_nursery.sco");
++            if(site.kind=="shipyard"?!boat_ok:!nursery_ok)continue;
++            TileKey k;fr.tile_of(site.center,k.first,k.second);
++            if(!tile_order.count(k))continue;
++            bool clear=true;
++            for(float dx:{-4.f,0.f,4.f})for(float dy:{-11.f,0.f,11.f}){
++                const auto q=site.center+V2d{dx,dy};
++                if(road_gap(q)<3||area_at(q,3u)>=0||!tile_near(q,nullptr,0))clear=false;
++            }
++            if(clear&&site.kind=="shipyard"&&night_ok&&site.radius>=20) {
++                bool room=true;
++                for(float dx:{-4.f,0.f,4.f})for(float dy:{-17.f,-13.f,-5.f,0.f,5.f,11.f}){
++                    const auto q=site.center+V2d{dx,dy};
++                    if(road_gap(q)<3||area_at(q,3u)>=0||!tile_near(q,nullptr,0))room=false;
++                }
++                if(room)file=sco_dir/"versilia_night.sco";
++            }
++            if(clear)production[k].push_back({site.center,file});
++            else job.note("Production scenery left unplaced (mapped buildings, water or roads): "+site.name);
++        }
++        if(opt.dynamic_services&&!part) {
++            // Operative scenarios: scenery changes with OMSI day/time. Incidents are explicitly synthetic.
++            // No AI vehicles, closures, timetables or paths are modified by these messages.
++            const auto seed=static_cast<std::uint32_t>((std::clamp)(opt.service_seed,1,1000000));
++            const std::string ref=routes.empty()?"":routes.front().v.ref;
++            const auto key=ref+"|"+path_utf8(map_dir.filename());
++            std::vector<service::Incident> incidents;
++            const bool work=versilia::save_static(sco_dir,"service_maintenance",versilia::maintenance());
++            const bool amb=versilia::save_static(sco_dir,"service_ambulance",versilia::ambulance());
++            const bool tanker=versilia::save_static(sco_dir,"service_tanker",versilia::tanker());
++            const bool service_bus=versilia::save_static(sco_dir,"service_bus",versilia::service_bus());
++            const bool assist=versilia::save_static(sco_dir,"service_assistance",versilia::roadside_assistance());
++            const auto timed=[&](const std::string& model,service::Schedule sh,const std::string& stem){
++                return versilia::save_timed(sco_dir,stem,model,sh.day,sh.from,sh.to);
++            };
++            struct Candidate {std::int64_t id;std::string kind,name;V2d p;std::vector<V2d> outline;};
++            std::vector<Candidate> candidates;
++            auto append_poi=[&](std::int64_t id,const Tags& t,const std::vector<V2d>& points){
++                const auto kind=service::kind(t);
++                if(kind.empty()||points.empty())return;
++                V2d c{};for(auto p:points)c=c+p;c=c*(1./points.size());
++                if(!tile_near(c,nullptr,0))return;
++                std::string name=tag(t,"name");if(name.empty())name=kind+" (OSM)";
++                candidates.push_back({id,kind,name,c,closed_site(points)?points:std::vector<V2d>{}});
++            };
++            for(const auto& [id,n]:osm.nodes)if(!service::kind(n.tags).empty())append_poi(id,n.tags,{fr.to_plane(n.lat,n.lon)});
++            for(const auto& [id,w]:osm.ways)if(!service::kind(w.tags).empty()){
++                std::vector<V2d> p;for(auto id:w.nodes)if(auto n=osm.nodes.find(id);n!=osm.nodes.end())p.push_back(fr.to_plane(n->second.lat,n->second.lon));
++                append_poi(id,w.tags,p);
++            }
++            std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){return std::tie(a.kind,a.id)<std::tie(b.kind,b.id);});
++            std::map<std::string,int> counts;
++            std::vector<std::pair<std::string,V2d>> used;
++            int seq=0;
++            for(const auto& p:candidates) {
++                if(counts[p.kind]>=3||std::any_of(used.begin(),used.end(),[&](const auto& a){return a.first==p.kind&&len(a.second-p.p)<100;}))continue;
++                const auto sh=service::schedule(key+"|"+p.kind+"|"+std::to_string(p.id),seed,p.kind=="school"?7:p.kind=="market"?8:6,p.kind=="school"?2:5,60);
++                std::string model,type,message;double hx=1.6,hy=4.8;bool ready=false;
++                if(p.kind=="hospital"){model="service_ambulance";type="Servizio ospedaliero";message="Ambulanza in servizio nell'area ospedaliera; procedere normalmente.";ready=amb;hy=3.0;}
++                else if(p.kind=="fuel"){model="service_tanker";type="Rifornimento";message="Autobotte presso il distributore; nessuna deviazione prevista.";ready=tanker;}
++                else if(p.kind=="supermarket"){model="versilia_logistics";type="Consegna merci";message="Consegna programmata presso il supermercato.";ready=logistics_ok;}
++                else if(p.kind=="school"){model="service_bus";type="Servizio scolastico";message="Servizio scolastico simulato; possibile maggiore affluenza alla fermata.";ready=service_bus;hy=6.2;}
++                else {model="versilia_rione";type="Mercato simulato";message="Stand di mercato in area mappata; non rappresenta il calendario reale.";ready=stall_ok;hx=2.3;hy=2.0;}
++                const std::string stem="service_event_"+std::to_string(++seq);
++                bool placed=false;
++                if(ready&&timed(model,sh,stem)) {
++                    const auto file=sco_dir/(stem+".sco");
++                    placed=add_safe(p.p,file,hx,hy,p.outline);
++                    if(!placed&&closed_site(p.outline))for(double dx:{-6.,6.,-12.,12.})for(double dy:{0.,-6.,6.})if(!placed)
++                        placed=add_safe(p.p+V2d{dx,dy},file,hx,hy,p.outline);
++                }
++                incidents.push_back({sh,ref,p.name,type,message,placed});
++                ++counts[p.kind];used.push_back({p.kind,p.p});
++            }
++            // Roadside maintenance and assistance only on free land beside selected route.
++            struct RoadScene {const char* model;const char* type;const char* message;bool ready;double hy;};
++            const RoadScene scenarios[]={
++                {"service_maintenance","Manutenzione stradale","Lavori simulati a bordo strada. Nessuna chiusura o cambio itinerario.",work,5.6},
++                {"service_assistance","Soccorso stradale","Intervento di soccorso simulato; verificare la regolarità del servizio.",assist,4.7},
++                {"versilia_sweeper","Pulizia stradale","Mezzo comunale in servizio nell'area; nessun blocco automatico.",sweeper_ok,2.7},
++                {"service_bus","Bus sostitutivo","Centrale: mezzo sostitutivo simulato in attesa, nessuna corsa AI modificata.",service_bus,6.2}
++            };
++            for(const auto& scene:scenarios){
++                const auto sh=service::schedule(key+"|"+scene.type,seed,6,13,45);
++                const std::string stem="service_event_"+std::to_string(++seq);
++                bool placed=false;std::string location="Linea "+ref;
++                if(scene.ready&&timed(scene.model,sh,stem)&&!net.edges.empty()){
++                    const auto first=service::hash(key+"|"+scene.type,seed)%net.edges.size();
++                    for(std::size_t n=0;n<net.edges.size()&&!placed;++n){
++                        const auto& e=net.edges[(first+n)%net.edges.size()];
++                        if(!e.on_route||e.length<35||e.bridge||e.tunnel||e.pieces.empty())continue;
++                        const auto s=spot(e,e.length*.5);if(s.kind!=0)continue;
++                        for(double side:{1.,-1.})for(double off:{8.,12.,16.})if(!placed){
++                            const auto p=s.p+right_of(s.d)*(side*(e.cls.half()+off));
++                            placed=add_safe(p,sco_dir/(stem+".sco"),2.0,scene.hy,{});
++                            if(placed&&!e.name.empty())location=e.name;
++                        }
++                    }
++                }
++                incidents.push_back({sh,ref,location,scene.type,scene.message,placed});
++            }
++            // A depot scene uses a mapped depot only, and the same clearance checks.
++            for(const auto& site:sites)if(site.depot){
++                const auto sh=service::schedule(key+"|depot",seed,5,3,60);
++                const std::string stem="service_event_"+std::to_string(++seq);bool placed=false;
++                if(service_bus&&timed("service_bus",sh,stem)){
++                    const auto f=sco_dir/(stem+".sco");placed=add_safe(site.center,f,1.6,6.2,site.outline);
++                    if(!placed&&closed_site(site.outline))for(double dx:{-6.,6.,-12.,12.})if(!placed)placed=add_safe(site.center+V2d{dx,0},f,1.6,6.2,site.outline);
++                }
++                incidents.push_back({sh,ref,site.name.empty()?"Deposito mappato":site.name,"Cambio turno","Cambio conducente simulato e verifica disponibilità mezzo.",placed});
++                break;
++            }
++            for(const auto* type:{"Ritardo","Corsa straordinaria","Rientro in deposito"}){
++                const auto sh=service::schedule(key+"|"+type,seed,8,11,30);
++                incidents.push_back({sh,ref,"Centrale operativa",type,
++                    std::string("Messaggio di servizio simulato: ")+type+". Nessuna corsa reale o AI viene modificata.",false});
++            }
++            if(!service::write_dispatch(map_dir,incidents))job.note("Cannot save simulated dispatch report.");
++            else job.note("Centrale operativa simulata: "+std::to_string(incidents.size())+" eventi nel registro offline feditor_cou.html.");
++        }
++        // A date-selected simulation scene, only in explicitly mapped named square polygons.
++        // No guessed locations or automatic street closures.
++        if(stall_ok&&!opt.event_date.empty()) {
++            std::set<std::string> seen;
++            for(const auto& event:city_events) {
++                if(event.date!=opt.event_date||event.anchor.empty()||opt.event_time<event.time||!seen.insert(std::string(event.anchor)).second)continue;
++                bool placed=false;
++                for(const auto& [id,w]:osm.ways) {
++                    if(tag(w.tags,"name")!=event.anchor||tag(w.tags,"area")!="yes"&&tag(w.tags,"place")!="square"&&tag(w.tags,"highway")!="pedestrian")continue;
++                    std::vector<V2d> p;for(auto id:w.nodes)if(auto n=osm.nodes.find(id);n!=osm.nodes.end())p.push_back(fr.to_plane(n->second.lat,n->second.lon));
++                    if(!closed_site(p))continue;
++                    V2d c{};for(auto q:p)c=c+q;c=c*(1./p.size());
++                    for(double dx:{0.,-5.,5.,-10.,10.})for(double dy:{0.,-5.,5.,-10.,10.})if(!placed)
++                        placed=add_safe(c+V2d{dx,dy},sco_dir/"versilia_rione.sco",2.3,1.9,p);
++                    if(placed)break;
++                }
++                if(!placed)job.note("Rione: no verified free square space for "+std::string(event.name));
++            }
++        }
++    }
+     std::vector<map::EntryPoint> eps;
+     std::mutex map_mu; // global.cfg, the entry points
+     std::atomic<int> tiles_done{0};
+@@ -3246,6 +3848,9 @@
+             (void)map::save_global_entrypoints(map_dir / "global.cfg", eps);
+         }
+         if (opt.buildings) add_houses(t);
++        if(auto p=std::as_const(production).find(k);p!=production.cend()) {
++            for(const auto& q:p->second)put(t,q.file,q.p,0,0);
++        }
+         lap(t_house);
+         if (opt.lamps) add_lamps(t);
+         if (opt.parked) add_parked(t);
+diff --git a/src/routegen/route_map_gen_decor.inc.cpp b/src/routegen/route_map_gen_decor.inc.cpp
+--- a/src/routegen/route_map_gen_decor.inc.cpp
++++ b/src/routegen/route_map_gen_decor.inc.cpp
+@@ -8,6 +8,7 @@
+ 
+ // The country round the map: its own question, asked while the streets are worked out. Without an answer the map is made all the same.
+ void Gen::fetch_decor() {
++    if (opt.historical_year || opt.auto_area) return;
+     if (opt.decor <= 0 || cross_only || part || far_.valid()) return;
+     std::map<std::pair<int, int>, Box> parts; // by some 6 km: a long line is not one great box
+     for (const auto& k : tiles) {
+diff --git a/src/routegen/route_map_gen_depot.inc.cpp b/src/routegen/route_map_gen_depot.inc.cpp
+--- a/src/routegen/route_map_gen_depot.inc.cpp
++++ b/src/routegen/route_map_gen_depot.inc.cpp
+@@ -54,7 +54,7 @@
+         while (!todo.empty()) {
+             const auto [d, s] = *todo.begin();
+             todo.erase(todo.begin());
+-            if (d > (opt.edits.depot.size() >= 2 ? 40000 : 9000)) break;
++            if (d > (opt.auto_area ? 250000 : opt.edits.depot.size() >= 2 ? 40000 : 9000)) break;
+             for (const int t : go[static_cast<std::size_t>(s)]) {
+                 const double q = d + net.edges[static_cast<std::size_t>(t / 2)].length + 25;
+                 auto& had = r.d[static_cast<std::size_t>(t)];
+@@ -109,7 +109,8 @@
+ 
+     // the depots the map knows
+     std::vector<V2d> known;
+-    const auto is_depot = [](const Tags& t) {
++    const auto is_depot = [&](const Tags& t) {
++        if (opt.auto_area) return auto_bus_depot(t);
+         return tag(t, "amenity") == "bus_depot" || tag(t, "landuse") == "depot" || tag(t, "industrial") == "bus_depot" || tag(t, "industrial") == "depot" || tag(t, "building") == "bus_depot" || tag(t, "depot") == "bus";
+     };
+     for (const auto& [id, n] : osm.nodes)
+@@ -123,6 +124,13 @@
+         if (k) known.push_back(c * (1.0 / k));
+     }
+ 
++    if (opt.auto_area) for (const auto& [id,r] : osm.rels) {
++        if (!is_depot(r.tags)) continue;
++        V2d c{}; int k=0;
++        for(const auto& m:r.members) if(m.type=='w') if(auto w=osm.ways.find(m.ref);w!=osm.ways.end())
++            for(auto n:w->second.nodes) if(auto i=osm.nodes.find(n);i!=osm.nodes.end()) {c=c+fr.to_plane(i->second.lat,i->second.lon);++k;}
++        if(k)known.push_back(c*(1.0/k));
++    }
+     double best = 1e17;
+     int at = -1;
+     bool real = false;
+@@ -148,6 +156,10 @@
+             }
+         }
+     }
++    if (opt.auto_area && chosen < 0) {
++        job.note("No mapped bus depot has a validated road connection to every selected route terminal. No fictitious depot added.");
++        return;
++    }
+     if (chosen >= 0) at = chosen;
+     for (std::size_t s = 0; s < N && chosen < 0; ++s) {
+         const int ei = static_cast<int>(s / 2);
+diff --git a/src/routegen/route_map_gen_edits.inc.cpp b/src/routegen/route_map_gen_edits.inc.cpp
+--- a/src/routegen/route_map_gen_edits.inc.cpp
++++ b/src/routegen/route_map_gen_edits.inc.cpp
+@@ -287,6 +287,15 @@
+ }
+ std::vector<Gen::Depot> Gen::depots() const {
+     std::vector<Depot> v;
++    if(historical_lucca_2007){
++        std::map<std::string,int> per_company;
++        for(const auto& r:routes)if(!r.depot&&!is_place(r.v)&&historical::allowed(r.v.op)){
++            const auto bus=bus_of(r.v.ref);
++            const auto i=std::find_if(v.begin(),v.end(),[&](const Depot& d){return d.name.rfind(r.v.op+"_",0)==0&&_stricmp(d.bus.c_str(),bus.c_str())==0;});
++            if(i==v.end())v.push_back({r.v.op+"_"+std::to_string(++per_company[r.v.op]),bus});
++        }
++        return v;
++    }
+     const auto same = [](const std::string& a, const std::string& b) {
+         return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y)); });
+     };
+@@ -301,6 +310,11 @@
+ }
+ std::string Gen::depot_of(const std::string& ref) const {
+     const auto bus = bus_of(ref);
++    if(historical_lucca_2007){
++        for(const auto& r:routes)if(r.v.ref==ref&&historical::allowed(r.v.op))
++            for(const auto& d:depots())if(d.name.rfind(r.v.op+"_",0)==0&&_stricmp(d.bus.c_str(),bus.c_str())==0)return d.name;
++        const auto all=depots();return all.empty()?"":all.front().name;
++    }
+     for (const auto& d : depots())
+         if (_stricmp(d.bus.c_str(), bus.c_str()) == 0) return d.name;
+     return "Busses";
+diff --git a/src/routegen/route_map_gen_extend.inc.cpp b/src/routegen/route_map_gen_extend.inc.cpp
+--- a/src/routegen/route_map_gen_extend.inc.cpp
++++ b/src/routegen/route_map_gen_extend.inc.cpp
+@@ -76,7 +76,20 @@
+         s.imbue(std::locale::classic());
+         std::string k;
+         s >> k;
+-        if (k == "origen") {
++        if (k == "event_date") {
++            s >> r.opt.event_date;
++        } else if (k == "event_time") {
++            s >> r.opt.event_time >> r.opt.auto_at_alerts;
++        } else if (k == "dynamic_services") {
++            s >> r.opt.dynamic_services >> r.opt.service_seed;
++        } else if (k == "auto_area") {
++            s >> r.opt.auto_area >> r.opt.auto_site_radius;
++        } else if (k == "historical_operator") {
++            s >> r.opt.historical_operator; r.whole.historical_operator=r.opt.historical_operator;
++        } else if (k == "historical_year") {
++            s >> r.opt.historical_year;
++            r.whole.historical_year = r.opt.historical_year;
++        } else if (k == "origen") {
+             s >> r.lat >> r.lon;
+             origin = !s.fail();
+         } else if (k == "mano") {
+@@ -320,6 +333,12 @@
+     double la = 0, lo = 0;
+     fr.to_latlon({fr.tile_span() * 0.5, fr.tile_span() * 0.5}, la, lo);
+     o << "feditor_recorrido 1\n";
++    if (!opt.event_date.empty()) o << "event_date " << one_line(opt.event_date) << '\n';
++    o << "event_time " << one_line(opt.event_time) << ' ' << opt.auto_at_alerts << '\n';
++    o << "dynamic_services " << opt.dynamic_services << ' ' << opt.service_seed << '\n';
++    if (opt.auto_area) o << "auto_area " << opt.auto_area << ' ' << opt.auto_site_radius << '\n';
++    if (opt.historical_year) o << "historical_year " << opt.historical_year << '\n';
++    if (opt.historical_year==2007) o << "historical_operator " << opt.historical_operator << '\n';
+     o << "origen " << la << ' ' << lo << "\nmano " << left_hand << ' ' << far_lights << '\n';
+     o << "paleta " << pal.asphalt.r << ' ' << pal.asphalt.g << ' ' << pal.asphalt.b << ' ' << pal.sidewalk.r << ' ' << pal.sidewalk.g << ' ' << pal.sidewalk.b << ' ' << pal.yellow_centre << '\n';
+     write_tones(o);
+@@ -1272,12 +1291,14 @@
+ } // namespace
+ 
+ std::string extend_problem(const fs::path& map_dir) {
++    if (fs::exists(map_dir / "feditor_historical.json")) return "Historical map: automatic extension disabled in this version.";
+     std::error_code ec;
+     if (map_dir.empty()) return tr_lit("No hay un mapa abierto");
+     if (!fs::exists(map_dir / kRecipe, ec)) return tr_lit("Este mapa no se puede ampliar: se generó con una versión anterior o no salió de una línea de colectivo.");
+     return {};
+ }
+ bool start_extension(Job& job, ExtendRequest req) {
++    if (fs::exists(req.map_dir / "feditor_historical.json")) return false;
+     if (job.running()) return false;
+     Options o;
+     o.omsi_root = req.omsi_root;
+diff --git a/src/routegen/route_map_gen_houses.inc.cpp b/src/routegen/route_map_gen_houses.inc.cpp
+--- a/src/routegen/route_map_gen_houses.inc.cpp
++++ b/src/routegen/route_map_gen_houses.inc.cpp
+@@ -388,6 +388,7 @@
+ 
+ // The pictures of the looks there are on the map, made while the crossings are arranged: every tile waited for them.
+ void Gen::start_looks() {
++    if (opt.auto_area || opt.historical_year) return;
+     if (looks_asked || !opt.buildings || cross_only) return;
+     looks_asked = true;
+     std::set<int> here;
+diff --git a/src/routegen/route_map_gen_prints.inc.cpp b/src/routegen/route_map_gen_prints.inc.cpp
+--- a/src/routegen/route_map_gen_prints.inc.cpp
++++ b/src/routegen/route_map_gen_prints.inc.cpp
+@@ -19,7 +19,7 @@
+ 
+ // Asks for the outlines and the heights while the streets are worked out.
+ void Gen::fetch_houses() {
+-    if (!opt.buildings || cross_only || asked.f.valid()) return;
++    if (opt.historical_year || opt.auto_area || !opt.buildings || cross_only || asked.f.valid()) return;
+     std::vector<Box> boxes;
+     std::set<TileKey> on;
+     for (const auto& k : tiles) on.insert(k);
+@@ -610,7 +610,7 @@
+         }
+     }
+     if (job.cancelled()) return;
+-    if (!a.ok) {
++    if (!a.ok && !opt.historical_year && !opt.auto_area) {
+         log::info("routegen: no outlines of Overture: " + a.why);
+         job.note(tr_lit("Sin los contornos de Overture: los edificios que OpenStreetMap no tiene se arman por la foto"));
+     }
+diff --git a/src/routegen/route_map_gen_update.inc.cpp b/src/routegen/route_map_gen_update.inc.cpp
+--- a/src/routegen/route_map_gen_update.inc.cpp
++++ b/src/routegen/route_map_gen_update.inc.cpp
+@@ -640,6 +640,8 @@
+ } // namespace
+ 
+ std::string update_problem(const fs::path& map_dir) {
++    if (fs::exists(map_dir / "feditor_auto_area.csv")) return "Automatic area: create a new map instead of updating this experimental map.";
++    if (fs::exists(map_dir / "feditor_historical.json")) return "Historical map: automatic update disabled in this version.";
+     std::error_code ec;
+     if (map_dir.empty() || !fs::exists(map_dir / "global.cfg", ec)) return tr_lit("No hay un mapa abierto");
+     if (!fs::exists(map_dir / kRecipe, ec)) return tr_lit("Este mapa no se puede actualizar: no salió de una línea de colectivo o es de una versión vieja.");
+@@ -659,6 +661,7 @@
+ }
+ 
+ bool start_update(Job& job, Options opt) {
++    if (opt.historical_year || opt.auto_area || fs::exists(opt.omsi_root / "maps" / fs::u8path(opt.folder) / "feditor_historical.json") || fs::exists(opt.omsi_root / "maps" / fs::u8path(opt.folder) / "feditor_auto_area.csv")) return false;
+     if (job.running()) return false;
+     {
+         std::lock_guard<std::mutex> lk(g_upd_mu);
+diff --git a/src/routegen/route_map_gen_zone.inc.cpp b/src/routegen/route_map_gen_zone.inc.cpp
+--- a/src/routegen/route_map_gen_zone.inc.cpp
++++ b/src/routegen/route_map_gen_zone.inc.cpp
+@@ -157,6 +157,7 @@
+ }
+ 
+ std::string zone_problem(const ZoneRequest& q, const std::optional<map::GlobalMap>& g) {
++    if (fs::exists(q.map_dir / "feditor_historical.json")) return "Historical map: automatic zone generation disabled in this version.";
+     if (q.map_dir.empty()) return tr_lit("No hay un mapa abierto");
+     if (q.poly.size() < 3) return tr_lit("Primero marcá una zona en el mapa");
+     if (!g) return tr_lit("No se pudo leer el global.cfg del mapa");
+diff --git a/src/routegen/service_events.hpp b/src/routegen/service_events.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/routegen/service_events.hpp
+@@ -0,0 +1,46 @@
++#pragma once
++#include "routegen/graph.hpp"
++#include <algorithm>
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <iomanip>
++#include <sstream>
++#include <string_view>
++#include <vector>
++namespace omsi::routegen::service {
++inline std::string kind(const Tags& t) {
++    const auto &a=tag(t,"amenity"), &h=tag(t,"healthcare"), &s=tag(t,"shop");
++    if(a=="hospital"||h=="hospital")return "hospital";
++    if(a=="school"||a=="college")return "school";
++    if(a=="fuel")return "fuel";
++    if(a=="marketplace")return "market";
++    if(s=="supermarket")return "supermarket";
++    return {};
++}
++inline std::uint32_t hash(std::string_view s,std::uint32_t seed=1) {
++    std::uint32_t h=2166136261u^seed;for(unsigned char c:s){h^=c;h*=16777619u;}return h;
++}
++struct Schedule{int day=1,from=0,to=0;}; // day of month, seconds from midnight
++inline Schedule schedule(std::string_view key,std::uint32_t seed,int start_hour,int window_hours,int duration_min) {
++    const auto h=hash(key,seed);
++    const int day=int(h%28)+1;
++    const int from=start_hour*3600+int((h>>8)%static_cast<unsigned>((std::max)(1,window_hours*4)))*900;
++    return {day,from,(std::min)(86400,from+duration_min*60)};
++}
++inline bool active(Schedule s,int day,int seconds){return s.day==day&&seconds>=s.from&&seconds<s.to;}
++inline std::string hm(int sec){std::ostringstream o;o<<std::setfill('0')<<std::setw(2)<<sec/3600<<':'<<std::setw(2)<<sec/60%60;return o.str();}
++inline std::string html(std::string_view s){std::string r;for(char c:s){switch(c){case '&':r+="&amp;";break;case '<':r+="&lt;";break;case '>':r+="&gt;";break;case '"':r+="&quot;";break;case '\'':r+="&#39;";break;default:r+=c;}}return r;}
++inline std::string csv(std::string_view s){std::string r="\"";for(char c:s){if(c=='"')r+='"';r+=c;}return r+'"';}
++struct Incident {Schedule when;std::string line,place,type,message;bool scenery=false;};
++inline bool write_dispatch(const std::filesystem::path& dir,const std::vector<Incident>& entries){
++    std::ofstream c(dir/"feditor_cou_simulato.csv");c<<"giorno_mese,inizio,fine,linea,luogo,tipo,messaggio,scena_posata,origine\n";
++    for(const auto& e:entries)c<<e.when.day<<','<<hm(e.when.from)<<','<<hm(e.when.to)<<','<<csv(e.line)<<','<<csv(e.place)<<','<<csv(e.type)<<','<<csv(e.message)<<','<<e.scenery<<",SIMULAZIONE\n";
++    c.flush();if(!c)return false;
++    std::ofstream h(dir/"feditor_cou.html");
++    h<<R"HTML(<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Centrale operativa simulata</title><style>body{font:16px system-ui;background:#f3f5f7;color:#182a36;margin:0}header{background:#173449;color:white;padding:22px}main{max-width:1000px;margin:auto;padding:20px}section{background:white;border:1px solid #d5dfe6;padding:16px;margin:12px 0;border-radius:10px}label{display:inline-block;margin:8px}input{font:inherit;padding:8px;border:1px solid #aebcc5;border-radius:5px}small{color:#50606a}article{padding:10px 0;border-top:1px solid #dbe1e6}article[hidden]{display:none}.active{border-left:4px solid #16805a;padding-left:9px}a{color:#14608a}</style><header><h1>Centrale operativa simulata</h1><p>Feditor • registro di servizio offline</p></header><main><section><strong>Imprevisti di gioco — non avvisi reali</strong><p>Gli eventi simulati si ripetono nel giorno del mese indicato. Seleziona data e ora OMSI.</p><label>Data <input id="date" type="date"></label><label>Ora <input id="time" type="time"></label><label>Linea <input id="line" placeholder="Tutte"></label><p id="status" role="status"></p></section><section><h2>Messaggi della giornata</h2><div id="events">)HTML";
++    for(const auto& e:entries)h<<"<article data-day=\""<<e.when.day<<"\" data-from=\""<<e.when.from<<"\" data-to=\""<<e.when.to<<"\" data-line=\""<<html(e.line)<<"\"><strong>"<<html(e.type)<<" · "<<html(e.line)<<"</strong><p>"<<html(e.place)<<" — "<<hm(e.when.from)<<"–"<<hm(e.when.to)<<"</p><p>"<<html(e.message)<<"</p><small>"<<(e.scenery?"Scena prevista nella mappa":"Solo messaggio simulato")<<"</small><p class=\"state\"></p></article>";
++    h<<R"HTML(</div></section><section><h2>Avvisi ufficiali</h2><p>Separati dal registro simulato: <a href="feditor_at_alerts.json">report Autolinee Toscane</a>, se generato, e <a href="feditor_evento.txt">calendario cittadino</a>, se disponibile.</p></section></main><script>const d=document.querySelector('#date'),t=document.querySelector('#time'),l=document.querySelector('#line');const n=new Date();d.value=n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0');t.value=String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0');function show(){let total=0,active=0;const day=Number(d.value.slice(-2)),[hh,mm]=t.value.split(':').map(Number),sec=hh*3600+mm*60;document.querySelectorAll('article').forEach(e=>{const ok=Number(e.dataset.day)===day&&(!l.value.trim()||e.dataset.line.toLowerCase()===l.value.trim().toLowerCase());e.hidden=!ok;const a=ok&&sec>=Number(e.dataset.from)&&sec<Number(e.dataset.to);if(ok)total++;if(a)active++;e.classList.toggle('active',a);e.querySelector('.state').textContent=a?'IN CORSO':sec<Number(e.dataset.from)?'PROGRAMMATO':'CONCLUSO';});document.querySelector('#status').textContent=total+' eventi simulati, '+active+' in corso';}for(const e of [d,t,l])e.addEventListener('input',show);show();</script></html>)HTML";
++    h.flush();return bool(h);
++}
++}
+diff --git a/src/routegen/verdi_terminal.hpp b/src/routegen/verdi_terminal.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/routegen/verdi_terminal.hpp
+@@ -0,0 +1,73 @@
++#pragma once
++#include "routegen/service_events.hpp"
++#include <algorithm>
++#include <array>
++#include <string_view>
++#include <vector>
++#include <tuple>
++namespace omsi::routegen::verdi {
++// Transcribed from the user's photograph of the departure board, date not specified.
++// Current-map demonstration only: not a historical or live operational data feed.
++struct Stand {int number;std::string_view lines,destination;};
++inline constexpr std::array<Stand,18> stands{{
++    {1,"E4","Castelnuovo Garfagnana"},{2,"E5","Barga"},{3,"E10","Bagni di Lucca"},
++    {4,"E7/E9","Pontedera / Ruota / San Ginese"},{5,"E11/E13/E14","Segromigno / Barsotti / Brancoli / S.P. Marcigliano"},
++    {6,"E15/E16","Camaiore via S.M. Freddana"},{7,"E3","Pisa"},{8,"E2","Viareggio / Camaiore"},
++    {9,"E1","Viareggio via A11"},{10,"DD","Firenze"},{11,"851","Montecatini"},{12,"E2","Pietrasanta"},
++    {13,"E8","Altopascio"},{14,"E12","Pascoso / Valdottavo"},{15,"E6","Pescia"},{16,"E8/E18","ITIS"},
++    {17,"51/53/55/57/59/61/63/67/54/58/E18","Circolari suburbano / Capannori / Vorno"},
++    {18,"6","Capannori"}
++}};
++inline std::string lower(std::string_view s){std::string r(s);for(char& c:r)if(c>='A'&&c<='Z')c=char(c+32);return r;}
++inline bool is_terminal(std::string_view name){auto s=lower(name);return s.find("verdi")!=std::string::npos&&(s.find("piazzale")!=std::string::npos||s.find("p.le")!=std::string::npos||s.find("p le")!=std::string::npos||s.find("lucca")!=std::string::npos);}
++inline bool has(std::string_view text,std::string_view part){return text.find(part)!=std::string_view::npos;}
++inline bool listed(std::string_view list,std::string_view line){for(std::size_t p=0;p<=list.size();){auto e=list.find('/',p);if(e==std::string_view::npos)e=list.size();if(list.substr(p,e-p)==line)return true;p=e+1;}return false;}
++inline int stand(std::string_view line,std::string_view dest,int minute=-1){
++    const auto d=lower(dest);
++    if(line=="E1"&&has(d,"viareggio"))return minute>=0&&minute%1440==480?11:9;
++    if(line=="E2"){
++        const bool p=has(d,"pietrasanta"),v=has(d,"viareggio")||has(d,"camaiore");
++        return p==v?0:p?12:8;
++    }
++    if(line=="E8"||line=="E18"){
++        if(has(d,"itis"))return 16;
++        if(line=="E8"&&has(d,"altopascio"))return 13;
++        if(line=="E18"&&(has(d,"capannori")||has(d,"vorno")||has(d,"circolar")))return 17;
++        return 0;
++    }
++    if(line=="E1")return 0;
++    for(const auto& a:stands)if(listed(a.lines,line))return a.number;
++    return 0;
++}
++inline int number(std::string_view s){
++    if(s.empty()||s.size()>2)return 0;int n=0;for(char c:s){if(c<'0'||c>'9')return 0;n=n*10+c-'0';}return n>=1&&n<=18?n:0;
++}
++inline int physical(std::string_view name){const auto i=name.rfind(" - Terminal ");return i==std::string_view::npos?0:number(name.substr(i+12));}
++inline bool photo_period(std::string_view d){
++    if(d.empty())return true;
++    if(d.size()!=10||d[2]!='/'||d[5]!='/')return false;
++    for(size_t i=0;i<d.size();++i)if(i!=2&&i!=5&&(d[i]<'0'||d[i]>'9'))return false;
++    const auto key=std::string(d.substr(6,4))+std::string(d.substr(3,2))+std::string(d.substr(0,2));
++    return key>="20261207"&&key<="20270610"&&d.substr(0,2)>="01"&&d.substr(0,2)<="31"&&d.substr(3,2)>="01"&&d.substr(3,2)<="12";
++}
++struct Departure {int minute=0,mask=0,planned=0,physical=0;std::string line,destination,tour,trip,origin,source,intermediate;};
++inline bool write_board(const std::filesystem::path& dir,std::vector<Departure> rows,std::string_view date={},bool demo=false){
++    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return std::tie(a.minute,a.line,a.destination)<std::tie(b.minute,b.line,b.destination);});
++    std::ofstream csv(dir/"feditor_piazzale_verdi.csv"),h(dir/"feditor_piazzale_verdi.html");if(!csv||!h)return false;
++    csv<<"ora,linea,destinazione,turno,corsa,maschera_giorni,stallo_da_foto,stallo_fisico_osm,stato,origine_orario,fermate_intermedie\n";
++    h<<R"HTML(<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Piazzale Verdi</title><style>body{font:16px system-ui;margin:0;background:#f1f4f6;color:#19303d}header{background:#173449;color:white;padding:22px}main{max-width:1000px;margin:auto;padding:16px}section{background:white;border:1px solid #d5dfe6;margin:12px 0;padding:16px;border-radius:8px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:9px;border-bottom:1px solid #dbe1e6;text-align:left}th{background:#e8eff3}input,select{font:inherit;padding:8px;margin:6px}label{display:inline-block}small{color:#53616a}button{background:#173449;color:white;border:0;border-radius:5px;padding:8px;font:inherit}.scroll{overflow:auto}@media print{body{background:white}header{color:black;background:white}section{border:0}label,#count{display:none}.scroll{overflow:visible}td,th{padding:3px;font-size:10px}}</style><header><h1>Lucca · Piazzale Verdi</h1><p>Partenze del simulatore, stalli di riferimento dalla fotografia</p></header><main><section><p id="context">Tabellone fotografato: valido dal 07/12/2026 al 10/06/2027. Avviso nella foto: E3 non raggiunge piu l'Aeroporto Galileo Galilei. Non modifica automaticamente i percorsi.</p><p>Gli stalli fisici sono indicati soltanto quando riconosciuti in cartografia e raggiunti dal percorso. Il tabellone non è un servizio di infomobilità reale.</p><label>Ora da <input id="time" type="time" value="00:00"></label><label>Giorno <select id="day"><option value="-1">Tutti</option><option value="0">Lunedì</option><option value="1">Martedì</option><option value="2">Mercoledì</option><option value="3">Giovedì</option><option value="4">Venerdì</option><option value="5">Sabato</option><option value="6">Domenica</option></select></label><p id="count"></p><div class="scroll"><table><thead><tr><th>Ora</th><th>Linea</th><th>Destinazione</th><th>Stallo da foto</th><th>Stallo fisico</th><th>Stato</th><th>Origine orario</th><th>Fermate intermedie</th></tr></thead><tbody>)HTML";
++    h<<"<!-- data di ambientazione: "<<service::html(date)<<" -->";
++    for(const auto& r:rows){
++        const std::string status=r.planned==0?"Non assegnato":r.physical==r.planned?"Coerente":r.physical?"Differenza da risolvere":"Geometria non verificata";
++        csv<<service::hm(r.minute*60)<<','<<service::csv(r.line)<<','<<service::csv(r.destination)<<','<<service::csv(r.tour)<<','<<service::csv(r.trip)<<','<<r.mask<<','<<r.planned<<','<<r.physical<<','<<service::csv(status)<<','<<service::csv(r.source)<<','<<service::csv(r.intermediate)<<'\n';
++        h<<"<tr data-min=\""<<r.minute<<"\" data-mask=\""<<r.mask<<"\">";
++        for(const auto& s:{service::hm(r.minute*60),r.line,r.destination,r.planned?std::to_string(r.planned):"-",r.physical?std::to_string(r.physical):"-",status,r.source,r.intermediate})h<<"<td>"<<service::html(s)<<"</td>";
++        h<<"</tr>";
++    }
++    h<<"</tbody></table></div></section><section><h2>Assegnazione dalla fotografia</h2><table><thead><tr><th>Terminal</th><th>Linee</th><th>Destinazioni</th></tr></thead><tbody>";
++    for(const auto& s:stands)h<<"<tr><td>"<<s.number<<"</td><td>"<<service::html(s.lines)<<"</td><td>"<<service::html(s.destination)<<"</td></tr>";
++    h<<R"HTML(</tbody></table><p>Eccezione: E1 Viareggio via A11 delle 08:00, terminal 11. Lo schema stalli non riporta una data propria. Gli orari qui elencati provengono dal generatore, non dalla trascrizione del tabellone.</p></section></main><script>const t=document.querySelector('#time'),d=document.querySelector('#day');function update(){const [hh,mm]=t.value.split(':').map(Number),m=hh*60+mm,v=Number(d.value);let n=0;document.querySelectorAll('tr[data-min]').forEach(r=>{r.hidden=!(Number(r.dataset.min)>=m&&(v<0||(Number(r.dataset.mask)&(1<<v))));if(!r.hidden)n++;});document.querySelector('#count').textContent=n+' partenze';}t.oninput=d.onchange=update;update();</script>)HTML";
++    h<<"<script>document.querySelector('#context').append(' "<<(demo?"DEMO: gli orari sono esempi, non partenze reali.":date.empty()?"Data simulazione non specificata.":photo_period(date)?"Data simulazione nel periodo della fotografia.":"Data simulazione fuori dal periodo fotografato; stalli da foto non applicati.")<<"');</script></html>";
++    csv.flush();h.flush();return csv&&h;
++}
++}
+diff --git a/src/routegen/versilia_assets.hpp b/src/routegen/versilia_assets.hpp
+new file mode 100644
+--- /dev/null
++++ b/src/routegen/versilia_assets.hpp
+@@ -0,0 +1,180 @@
++#pragma once
++#include "omsi/o3d_writer.hpp"
++#include <array>
++#include <cmath>
++#include <filesystem>
++#include <fstream>
++#include <string>
++namespace omsi::routegen::versilia {
++using P=std::array<float,3>; using Mesh=o3d::WritableMesh;
++inline void color(Mesh& m,float r,float g,float b,float emission=0) {
++    o3d::Material mat{};mat.fixed.diffuse[0]=r;mat.fixed.diffuse[1]=g;mat.fixed.diffuse[2]=b;mat.fixed.diffuse[3]=1;
++    mat.fixed.power=8;mat.fixed.emission[0]=r*emission;mat.fixed.emission[1]=g*emission;mat.fixed.emission[2]=b*emission;m.materials.push_back(mat);
++}
++inline Mesh init(){Mesh m;m.z_up=true;color(m,.81f,.82f,.79f);color(m,.36f,.42f,.44f);color(m,.18f,.22f,.24f);color(m,.69f,.27f,.10f);color(m,.32f,.48f,.23f);color(m,.64f,.76f,.72f);color(m,.89f,.66f,.18f,.65f);color(m,.36f,.26f,.17f);return m;}
++inline void tri(Mesh&m,P a,P b,P c,int mat){
++    P u{b[0]-a[0],b[1]-a[1],b[2]-a[2]},v{c[0]-a[0],c[1]-a[1],c[2]-a[2]},n{u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
++    float l=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);if(l<1e-6f)return;
++    const auto at=static_cast<std::uint32_t>(m.vertices.size());
++    for(P p:{a,b,c})m.vertices.push_back({{p[0],p[1],p[2]},{n[0]/l,n[1]/l,n[2]/l},{0,0}});
++    m.triangles.push_back({at,at+1,at+2,static_cast<std::uint16_t>(mat)});
++}
++inline void quad(Mesh&m,P a,P b,P c,P d,int mat){tri(m,a,b,c,mat);tri(m,a,c,d,mat);}
++inline void box(Mesh&m,float x,float y,float z,float w,float l,float h,int mat){
++    P a{x-w/2,y-l/2,z},b{x+w/2,y-l/2,z},c{x+w/2,y+l/2,z},d{x-w/2,y+l/2,z};P A=a,B=b,C=c,D=d;for(auto*p:{&A,&B,&C,&D})(*p)[2]+=h;
++    quad(m,a,d,c,b,mat);quad(m,A,B,C,D,mat);quad(m,a,b,B,A,mat);quad(m,b,c,C,B,mat);quad(m,c,d,D,C,mat);quad(m,d,a,A,D,mat);
++}
++inline void hull(Mesh&m,float lift){
++    constexpr float ys[]={-10,-9,-6,-2,3,7,9,10};constexpr float widths[]={1.8f,2.4f,2.7f,2.8f,2.65f,1.9f,.85f,.06f};
++    std::array<std::array<P,9>,8> ring{};
++    for(int i=0;i<8;++i)for(int j=0;j<9;++j){
++        float a=3.14159265f*j/8;ring[i][j]={widths[i]*std::cos(a),ys[i],lift+2.6f-2.45f*std::sin(a)*(i==7?.15f:1.f)};
++    }
++    for(int i=0;i<7;++i){for(int j=0;j<8;++j)quad(m,ring[i][j],ring[i+1][j],ring[i+1][j+1],ring[i][j+1],j>=2&&j<=5?1:0);
++        quad(m,ring[i][8],ring[i+1][8],ring[i+1][0],ring[i][0],2);}
++    for(int j=1;j<8;++j){tri(m,ring[0][0],ring[0][j],ring[0][j+1],1);tri(m,ring[7][0],ring[7][j+1],ring[7][j],1);}
++    // Incomplete superstructure and temporary access hatch.
++    box(m,0,-1,lift+2.6f,3.8f,7.5f,.22f,0);box(m,0,-1,lift+2.82f,3.35f,6.1f,1.8f,0);
++    for(float y=-3.3f;y<=1.5f;y+=1.2f)for(float x:{-1.69f,1.69f})box(m,x,y,lift+3.32f,.12f,.85f,.65f,2);
++    box(m,0,1.65f,lift+4.62f,2.7f,1.2f,.25f,1);
++}
++inline Mesh shipyard(){auto m=init();hull(m,1.15f);
++    for(float y:{-7.f,-2.f,3.f,7.f}){box(m,0,y,0,6.1f,.55f,.52f,1);for(float x:{-2.f,2.f})box(m,x,y,.5f,.42f,.42f,.9f,3);}
++    for(float x:{-3.5f,3.5f}){for(int j=0;j<5;++j){float y=-8+4*j;box(m,x,y,0,.1f,.1f,4.7f,1);box(m,x,y,4.65f,.7f,.17f,.12f,1);}box(m,x,0,3.2f,.65f,17.f,.15f,7);box(m,x,0,4.3f,.08f,17.f,.1f,1);}
++    return m;}
++inline void wheel(Mesh&m,float x,float y,float z){for(int j=0;j<16;++j){float a=6.2831853f*j/16,b=6.2831853f*(j+1)/16;
++    P A{x-.20f,y+.43f*std::cos(a),z+.43f*std::sin(a)},B{x+.20f,A[1],A[2]},C{x+.20f,y+.43f*std::cos(b),z+.43f*std::sin(b)},D{x-.20f,C[1],C[2]};quad(m,A,B,C,D,2);tri(m,{x-.20f,y,z},A,D,1);tri(m,{x+.20f,y,z},C,B,1);}}
++inline Mesh transport(){auto m=init();hull(m,1.05f);box(m,0,0,.46f,3.4f,20.6f,.37f,3);for(int i=0;i<12;++i)for(float x:{-1.75f,1.75f})wheel(m,x,-8.8f+1.6f*i,.44f);
++    for(float y:{-10.4f,10.4f})for(float x:{-1.7f,1.7f})box(m,x,y,.8f,.17f,.17f,.17f,6);
++    box(m,0,-13,.5f,2.45f,4.7f,.7f,1);box(m,0,-14,1.2f,2.5f,2.2f,2.3f,0);box(m,0,-15.13f,2.4f,2.1f,.06f,.7f,2);for(float y:{-14.8f,-11.6f})for(float x:{-1.16f,1.16f})wheel(m,x,y,.44f);box(m,0,-14,3.5f,.8f,.16f,.12f,6);return m;}
++inline Mesh nursery(){auto m=init();for(float x:{-3.f,3.f}){for(int j=0;j<6;++j)box(m,x,-10+4*j,0,.12f,.12f,2.8f,1);
++    // translucent appearance is approximated with solid pale panels; no unsupported alpha shader.
++    quad(m,{x,-10,2.8f},{x,10,2.8f},{0,10,4.2f},{0,-10,4.2f},5);
++    for(float y:{-10.f,10.f}){box(m,x,y,0,.1f,.1f,2.8f,1);}
++    box(m,x,0,.15f,.08f,20,.08f,1);}
++    for(int row=0;row<5;++row){float x=-2.3f+row*1.15f;box(m,x,0,.45f,.85f,18,.12f,7);
++        for(int j=0;j<22;++j){float y=-8.5f+j*.8f;box(m,x,y,.57f,.30f,.30f,.28f,7);box(m,x,y,.83f,.55f,.55f,.30f,4);}}
++    return m;}
++// Original generic utility vehicles, not exact manufacturer or operator replicas.
++inline void truck_base(Mesh& m,float rear=4.5f) {
++    box(m,0,0,.62f,2.25f,8.f,.45f,2);
++    box(m,0,-3.05f,.98f,2.42f,2.2f,2.25f,0);
++    box(m,0,-4.16f,2.14f,2.12f,.06f,.64f,2);
++    for(float x:{-1.22f,1.22f}) {
++        box(m,x,-3.2f,2.14f,.05f,1.05f,.64f,2);
++        box(m,x,-3.9f,1.17f,.08f,.48f,.22f,6);
++        for(float y:{-3.1f,1.9f,3.05f})wheel(m,x,y,.49f);
++    }
++    box(m,0,rear-0.1f,.70f,2.4f,.22f,.26f,1);
++}
++inline Mesh logistics_truck(){auto m=init();truck_base(m);box(m,0,.85f,1.03f,2.46f,6.6f,2.55f,0);
++    for(float y=-2.f;y<=4.f;y+=.5f)for(float x:{-1.24f,1.24f})box(m,x,y,1.22f,.045f,.055f,2.08f,1);
++    box(m,0,4.17f,1.35f,.04f,.05f,2.f,2);return m;}
++inline Mesh refuse_truck(){auto m=init();truck_base(m);box(m,0,.45f,1.03f,2.44f,4.65f,2.45f,4);
++    box(m,0,3.35f,1.25f,2.4f,1.2f,2.05f,1);box(m,0,4.02f,.9f,2.35f,.25f,.9f,2);
++    box(m,0,4.20f,1.0f,2.1f,.22f,.12f,3);for(float x:{-1.f,1.f})box(m,x,4.05f,2.65f,.14f,.12f,.22f,6);
++    box(m,0,-3.05f,3.25f,.75f,.15f,.12f,6);return m;}
++inline Mesh sweeper(){auto m=init();box(m,0,0,.40f,1.85f,4.f,.45f,2);
++    box(m,0,-1.15f,.85f,1.85f,1.5f,1.8f,0);box(m,0,-1.92f,1.53f,1.6f,.06f,.82f,2);
++    box(m,0,.75f,.85f,1.84f,2.1f,1.6f,4);box(m,0,-1.15f,2.65f,.6f,.14f,.12f,6);
++    for(float x:{-.86f,.86f}){for(float y:{-1.25f,1.15f})wheel(m,x,y,.43f);
++        for(int j=0;j<12;++j){float a=6.2831853f*j/12,b=6.2831853f*(j+1)/12;
++            tri(m,{x,-2.14f,.14f},{x+.48f*std::cos(a),-2.14f+.48f*std::sin(a),.14f},{x+.48f*std::cos(b),-2.14f+.48f*std::sin(b),.14f},2);}
++    }return m;}
++inline Mesh recycle_yard(){auto m=init();for(int k=0;k<3;++k){float x=-3.f+3.f*k;
++    box(m,x,0,.10f,2.6f,6.1f,.18f,1);for(float dx:{-1.3f,1.3f})box(m,x+dx,0,.28f,.12f,6.1f,1.5f,k==0?4:k==1?3:1);
++    for(float y:{-3.f,3.f})box(m,x,y,.28f,2.6f,.12f,1.5f,k==0?4:k==1?3:1);
++    for(float y:{-2.f,0.f,2.f})for(float dx:{-1.2f,1.2f})box(m,x+dx,y,.25f,.2f,.15f,1.7f,2);
++    }return m;}
++inline Mesh rione_stall(){auto m=init();
++    for(float x:{-2.f,2.f})for(float y:{-1.6f,1.6f})box(m,x,y,0,.11f,.11f,2.75f,1);
++    for(int k=0;k<8;++k){float x=-2.f+.5f*k;
++        quad(m,{x,-1.65f,2.75f},{x+.5f,-1.65f,2.75f},{x+.5f,0,3.15f},{x,0,3.15f},k%2?0:3);
++        quad(m,{x,0,3.15f},{x+.5f,0,3.15f},{x+.5f,1.65f,2.75f},{x,1.65f,2.75f},k%2?0:3);
++    }
++    box(m,0,.85f,.85f,3.7f,.65f,.12f,7);for(float x:{-1.6f,1.6f})box(m,x,.85f,0,.12f,.12f,.85f,1);
++    for(int j=0;j<9;++j){float x=-1.85f+.43f*j;tri(m,{x,-1.65f,2.7f},{x+.36f,-1.65f,2.7f},{x+.18f,-1.65f,2.36f},j%3==0?3:j%3==1?4:6);}
++    return m;}
++inline Mesh maintenance(){auto m=init();
++    box(m,0,0,.50f,2.1f,4.7f,.5f,3);box(m,0,-1.25f,1.f,2.1f,1.8f,1.6f,0);box(m,0,1.0f,1.f,2.12f,2.0f,.65f,3);
++    box(m,0,-2.16f,1.72f,1.75f,.07f,.65f,2);
++    for(float x:{-1.05f,1.05f})for(float y:{-1.45f,1.35f})wheel(m,x,y,.43f);
++    box(m,0,-1.1f,2.6f,.60f,.18f,.15f,6);
++    for(float y:{3.1f,4.2f,5.3f}){box(m,-.6f,y,0,.48f,.48f,.06f,2);
++        for(int i=0;i<8;++i){float a=6.2831853f*i/8,b=6.2831853f*(i+1)/8;
++            tri(m,{-.6f+.22f*std::cos(a),y+.22f*std::sin(a),.06f},{-.6f+.22f*std::cos(b),y+.22f*std::sin(b),.06f},{-.6f,y,.8f},3);}
++    }return m;}
++inline Mesh ambulance(){auto m=init();box(m,0,0,.48f,2.20f,5.6f,.55f,1);
++    box(m,0,-1.75f,1.0f,2.18f,2.05f,1.9f,0);box(m,0,.75f,1.02f,2.26f,3.05f,2.f,0);
++    box(m,0,-2.79f,2.0f,1.85f,.07f,.67f,2);for(float x:{-1.13f,1.13f}) {
++        box(m,x,.6f,1.49f,.07f,3.0f,.28f,3);for(float y:{-1.75f,1.4f})wheel(m,x,y,.45f);
++    }box(m,0,-1.5f,2.94f,1.1f,.19f,.13f,5);return m;}
++inline Mesh tanker(){auto m=init();truck_base(m);
++    for(int i=0;i<20;++i){float a=6.2831853f*i/20,b=6.2831853f*(i+1)/20;P p{1.15f*std::cos(a),-2.f,2.25f+1.15f*std::sin(a)},q{1.15f*std::cos(b),-2.f,2.25f+1.15f*std::sin(b)};
++        P r=p,s=q;r[1]=4.1f;s[1]=4.1f;quad(m,p,q,s,r,1);tri(m,{0,-2,2.25f},q,p,1);tri(m,{0,4.1f,2.25f},r,s,1);}
++    return m;}
++inline Mesh service_bus(){auto m=init();box(m,0,0,.55f,2.5f,12.f,.75f,0);
++    box(m,0,0,1.3f,2.5f,11.8f,1.9f,0);for(float x:{-1.255f,1.255f}) {
++        for(int i=0;i<6;++i)box(m,x,-4.6f+i*1.72f,1.97f,.04f,1.44f,.83f,2);
++        box(m,x,0,1.40f,.04f,11.6f,.26f,4);for(float y:{-3.8f,3.7f})wheel(m,x,y,.50f);
++    }box(m,0,-5.95f,1.88f,2.12f,.07f,1.03f,2);box(m,0,5.94f,1.98f,1.80f,.06f,.60f,2);return m;}
++inline Mesh roadside_assistance(){auto m=init();truck_base(m);box(m,0,0,.98f,2.45f,5.4f,.35f,3);
++    box(m,0,.8f,1.32f,.38f,3.2f,.45f,1);box(m,0,2.3f,1.34f,.45f,.45f,1.2f,1);
++    box(m,0,-3.05f,3.25f,.75f,.17f,.12f,6);return m;}
++// Paint-only 18 m stand, inside the existing curb lane; no new drivable path.
++inline Mesh bus_bay(){auto m=init();for(float& v:m.materials[6].fixed.emission)v=0;
++    for(float x:{-1.22f,1.22f})quad(m,{x-.05f,-9,0},{x+.05f,-9,0},{x+.05f,9,0},{x-.05f,9,0},6);
++    for(float y:{-8.95f,8.95f})quad(m,{-1.22f,y-.05f,0},{1.22f,y-.05f,0},{1.22f,y+.05f,0},{-1.22f,y+.05f,0},6);
++    // BUS painted with simple block strokes, not a texture.
++    auto stroke=[&](float x,float y,float w,float h){quad(m,{x,y,0},{x+w,y,0},{x+w,y+h,0},{x,y+h,0},6);};
++    for(float y:{-.75f,-.05f,.65f})stroke(-1.0f,y,.5f,.10f);
++    stroke(-1.,-.75f,.10f,1.5f);stroke(-.6f,-.75f,.10f,1.5f);
++    stroke(-.28f,-.75f,.10f,1.5f);stroke(.18f,-.75f,.10f,1.5f);stroke(-.28f,-.75f,.56f,.10f);
++    for(float y:{-.75f,-.05f,.65f})stroke(.50f,y,.50f,.10f);
++    stroke(.50f,-.05f,.1f,.8f);stroke(.90f,-.75f,.1f,.8f);return m;}
++// Original numbered terminal markers: approximate dimensions, not a surveyed replica.
++inline Mesh terminal_sign(int n){
++    auto m=init();color(m,.07f,.23f,.40f);color(m,.96f,.97f,.96f);
++    box(m,0,0,0,.09f,.09f,2.1f,1);
++    box(m,0,0,2.0f,.65f,.10f,.45f,n>=16?4:8);
++    constexpr int masks[]={63,6,91,79,102,109,125,7,127,111};
++    const int count=n>=10?2:1;
++    for(int face:{-1,1})for(int i=0;i<count;++i){
++        const int digit=count==1?n:(i==0?n/10:n%10);
++        if(digit<0||digit>9)continue;
++        const float x=face*(count==1?0.f:(i==0?-.12f:.12f)),y=face*.055f;
++        const int mask=masks[digit];
++        const auto seg=[&](int bit,float dx,float z,float w,float h){if(mask&(1<<bit))box(m,x+face*dx,y,z,w,.012f,h,9);};
++        seg(0,0,2.35f,.14f,.035f);seg(1,.07f,2.23f,.035f,.12f);
++        seg(2,.07f,2.10f,.035f,.12f);seg(3,0,2.08f,.14f,.035f);
++        seg(4,-.07f,2.10f,.035f,.12f);seg(5,-.07f,2.23f,.035f,.12f);
++        seg(6,0,2.215f,.14f,.035f);
++    }return m;
++}
++// Non-colliding scenery; the night variant changes only its visual mesh.
++inline bool save_static(const std::filesystem::path& d,const std::string& stem,const Mesh& mesh) {
++    std::error_code ec;std::filesystem::create_directories(d/"model",ec);
++    if(ec||!o3d::write_o3d_file(d/"model"/(stem+".o3d"),mesh))return false;
++    std::ofstream out(d/(stem+".sco"));out<<"[groups]\n2\nVersilia\nProduzione\n\n[friendlyname]\n"<<stem<<"\n\n[nocollision]\n\n[mesh]\n"<<stem<<".o3d\n";
++    out.flush();return bool(out);
++}
++inline bool save_timed(const std::filesystem::path& d,const std::string& stem,const std::string& model,int day,int start,int end) {
++    if(day<1||day>31||start<0||end>86400||start>=end)return false;
++    std::error_code ec;std::filesystem::create_directories(d/"script",ec);if(ec)return false;
++    std::ofstream vars(d/"script"/(stem+"_vars.txt"));vars<<"service_visible\n";vars.flush();if(!vars)return false;
++    const auto expr="(L.S.Day) "+std::to_string(day)+" = (L.S.Time) "+std::to_string(start)+" >= && (L.S.Time) "+std::to_string(end)+" < && (S.L.service_visible)\n";
++    std::ofstream script(d/"script"/(stem+".osc"));script<<"{init}\n"<<expr<<"{end}\n\n{frame}\n"<<expr<<"{end}\n";script.flush();if(!script)return false;
++    std::ofstream sco(d/(stem+".sco"));sco<<"[groups]\n2\nVersilia\nServizi simulati\n\n[friendlyname]\n"<<stem<<"\n\n[nocollision]\n\n[varnamelist]\n1\nscript\\"<<stem<<"_vars.txt\n\n[script]\n1\nscript\\"<<stem<<".osc\n\n[mesh]\n"<<model<<".o3d\n[visible]\nservice_visible\n1\n";sco.flush();return bool(sco);
++}
++inline bool save_night(const std::filesystem::path& d,const std::string& stem,const std::string& hull_stem,const std::string& transport_stem) {
++    std::error_code ec;std::filesystem::create_directories(d/"script",ec);if(ec)return false;
++    std::ofstream vars(d/"script"/"versilia_night_varlist.txt");vars<<"boat_visible\n";vars.flush();if(!vars)return false;
++    std::ofstream script(d/"script"/"versilia_night.osc");
++    const char* expr="(L.S.Day) 7 = (L.S.Day) 14 = || (L.S.Day) 21 = || (L.S.Day) 28 = ||\n"
++      "(L.S.Time) 82800 >= && (L.S.Time) 84000 < && (S.L.boat_visible)\n";
++    script<<"{init}\n"<<expr<<"{end}\n\n{frame}\n"<<expr<<"{end}\n";script.flush();if(!script)return false;
++    std::ofstream sco(d/(stem+".sco"));
++    sco<<"[groups]\n2\nVersilia\nProduzione\n\n[friendlyname]\n"<<stem<<"\n\n[nocollision]\n\n[varnamelist]\n1\nscript\\versilia_night_varlist.txt\n\n[script]\n1\nscript\\versilia_night.osc\n\n[mesh]\n"<<hull_stem<<".o3d\n[visible]\nboat_visible\n0\n\n[mesh]\n"<<transport_stem<<".o3d\n[visible]\nboat_visible\n1\n";sco.flush();return bool(sco);
++}
++
++}
+diff --git a/src/tt/tt_hof.cpp b/src/tt/tt_hof.cpp
+--- a/src/tt/tt_hof.cpp
++++ b/src/tt/tt_hof.cpp
+@@ -445,12 +445,15 @@
+             for (const char c : r.line)
+                 if (std::isdigit(static_cast<unsigned char>(c)) && d.size() < 3) d += c;
+             int n = d.empty() || number(d) == 0 ? 900 : number(d);
+-            while (numbers.count(n)) n = n >= 999 ? 1 : n + 1;
++            int attempts=0;
++            while (numbers.count(n)&&attempts++<999) n = n >= 999 ? 1 : n + 1;
++            if(numbers.count(n))continue; // do not loop forever or reuse IBIS codes
+             numbers.insert(n);
+             it = number_of.emplace(r.line, n).first;
+         }
+         int k = 1;
+-        while (k < 99 && trips.count(it->second * 100 + k)) ++k;
++        while (k <= 99 && trips.count(it->second * 100 + k)) ++k;
++        if(k>99)continue; // 2-digit route field exhausted; never duplicate a code
+         HofTrip t;
+         t.code = it->second * 100 + k;
+         t.name = fit(capitals(r.stops.front()), 14) + "-" + fit(capitals(r.terminus), 14);
+diff --git a/src/ui/map_hub.cpp b/src/ui/map_hub.cpp
+--- a/src/ui/map_hub.cpp
++++ b/src/ui/map_hub.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "omsi/map_create.hpp"
+ #include "omsi/map_update.hpp"
++#include "omsi/route_map_gen.hpp"
+ #include <optional>
+ #include "omsi/map_restore_points.hpp"
+ #include "omsi/logger.hpp"
+@@ -45,6 +46,9 @@
+     char friendly[128]{};
+     char description[512]{};
+     int kind = 3; // 0 classic, 1 world coordinates, 2 a real place with its streets, 3 out of a bus line
++    bool historical = false;
++    int historical_year = 2007;
++    char archive_url[512]{};
+     int around = 300; // kind 2: metres
+     char coords[256]{};
+     std::string create_error;
+@@ -421,6 +425,15 @@
+         if (s.kind == 2) {
+             ImGui::SetNextItemWidth(-1.f);
+             if (ImGui::SliderInt("##around", &s.around, 50, 1000, tr_lit("calles hasta a %d m de ahí"))) s.around = (s.around + 25) / 50 * 50;
++            ImGui::Checkbox("Historical map / Mappa storica", &s.historical);
++            if (s.historical) {
++                ImGui::InputInt("Anno / Year", &s.historical_year);
++                ImGui::InputTextWithHint("##archiveurl", "Wayback: URL storico (opzionale)", s.archive_url, sizeof(s.archive_url));
++                ImGui::TextWrapped("OSM snapshot: 31 December. 2007-2011: ohsome v2 API key required (use historical launcher). No current OSM fallback.");
++                ImGui::TextWrapped("Historical roads only: no current GTFS, aerials or building supplements. Check source report after generation.");
++                if (coords_ok && s.historical_year == 2007 && lat >= 43.65 && lat <= 44.1 && lon >= 10.1 && lon <= 10.7)
++                    ImGui::TextWrapped("Lucca / Versilia 2007: profilo CLAP e Lazzi. Solo queste aziende nella simulazione; percorsi e orari storici non verificati.");
++            }
+         }
+         ImGui::Unindent();
+     }
+@@ -428,17 +441,21 @@
+     ImGui::Spacing();
+     if (!why.empty() && s.folder[0] != '\0') ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit(why.c_str()));
+     if (!s.create_error.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", s.create_error.c_str());
+-    const bool can = have_tmpl && coords_ok && (why.empty() || (s.kind == 3 && !s.folder[0])); // (a line gives the map its name)
++    const std::time_t now = std::time(nullptr);
++    const auto* tm = std::localtime(&now);
++    const int current_year = tm ? tm->tm_year + 1900 : 2026;
++    const bool historical_ok = s.kind != 2 || !s.historical || (s.historical_year >= 2007 && s.historical_year <= current_year);
++    const bool can = have_tmpl && coords_ok && historical_ok && !(s.kind == 2 && s.historical && omsi::routegen::global_job().running()) && (why.empty() || (s.kind == 3 && !s.folder[0])); // (a line gives the map its name)
+     ImGui::BeginDisabled(!can);
+     ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent_lo));
+     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent_hi));
+     ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::crust));
+     if (s.kind >= 2) {
+-        const char* t = s.kind == 3 ? tr_lit("Elegir la línea") : tr_lit("Ver las calles");
++        const char* t = s.kind == 3 ? tr_lit("Elegir la línea") : s.historical ? "Genera mappa storica" : tr_lit("Ver las calles");
+         if (ImGui::Button(t, ImVec2((std::max)(160.f, ImGui::CalcTextSize(t).x + 24.f), 0.f))) {
+             s.new_map = false;
+             if (s.kind == 3) set_route_import_folder(s.folder), open_route_import();
+-            else open_place_preview(s.folder, s.friendly, lat, lon, s.around);
++            else open_place_preview(s.folder, s.friendly, lat, lon, s.around, s.historical ? s.historical_year : 0, s.archive_url);
+         }
+     } else if (ImGui::Button(tr_lit("Crear y abrir"), ImVec2(160.f, 0.f))) {
+         map::NewMapOptions o;
+diff --git a/src/ui/route_import_window.cpp b/src/ui/route_import_window.cpp
+--- a/src/ui/route_import_window.cpp
++++ b/src/ui/route_import_window.cpp
+@@ -1,6 +1,7 @@
+ // "Mapa desde una línea de colectivo", in four steps: the country, the line (by its number or any word of its name, its
+ // company or its ends: no city to type), what to generate, and the map's name, photo, heights and service. The generation
+ // goes on in the background with the editor in use.
++#include "routegen/city_events.hpp"
+ #include "omsi/geo_providers.hpp"
+ #include "ui/house_options.hpp"
+ #include "omsi/map_create.hpp"
+@@ -1144,6 +1145,38 @@
+     auto& o = s.opt;
+     say_dim(tr_lit("Así como está anda bien. Dejá el mouse sobre cada opción para ver qué hace y cuánto pesa."));
+     ImGui::SeparatorText(tr_lit("Largo y ancho del mapa"));
++    ImGui::Checkbox("Area automatica / Automatic area", &o.auto_area);
++    if (o.auto_area) {
++        s.whole=true; o.only_route=false;
++        o.corridor_m=(std::max)(300.f,o.corridor_m);
++        ImGui::SliderInt("Depositi e industrie / Search radius (m)", &o.auto_site_radius,500,6000);
++        ImGui::InputInt("Anno / Year (0 = current)", &o.historical_year);
++        o.historical_year=(std::clamp)(o.historical_year,0,2100);
++        if(o.historical_year>0 && o.historical_year<2007)o.historical_year=2007;
++        if(o.historical_year==2007){
++            const char* operators[]={"Automatico (CLAP/Lazzi)","CLAP","Lazzi"};
++            ImGui::Combo("Azienda 2007 (Lucca e Versilia)",&o.historical_operator,operators,3);
++            say_dim("Numeri linea e turni simulati. Nessun orario AT moderno. Wayback per le fonti storiche.");
++        } else o.historical_operator=0;
++        say_dim("Historical: selected route is a reference; only dated roads are loaded. All mapped depots and industry in radius; primary depot selected automatically.");
++        ImGui::SeparatorText("Calendario eventi cittadini");
++        char event_date[16]{};
++        std::snprintf(event_date,sizeof(event_date),"%s",o.event_date.c_str());
++        if(ImGui::InputText("Data evento (GG/MM/AAAA)",event_date,sizeof(event_date)))o.event_date=event_date;
++        char at_time[8]{};std::snprintf(at_time,sizeof(at_time),"%s",o.event_time.c_str());
++        if(ImGui::InputText("Ora simulata (HH:MM)",at_time,sizeof(at_time)))o.event_time=at_time;
++        ImGui::Checkbox("Leggi avvisi AT e calcola deviazioni", &o.auto_at_alerts);
++        ImGui::Checkbox("Scenari dinamici simulati / Centrale operativa", &o.dynamic_services);
++        if(o.dynamic_services){ImGui::InputInt("Variante imprevisti", &o.service_seed);o.service_seed=(std::clamp)(o.service_seed,1,1000000);}
++
++        for(const auto& event:rg::city_events) if(event.date==o.event_date) {
++            ImGui::TextWrapped("%s - %s %s, %s",event.name.data(),event.city.data(),event.area.data(),event.time.data());
++            ImGui::TextWrapped("Fonte: %s",event.source.data());
++        }
++        if(!rg::event_count_on(o.event_date)&&!o.event_date.empty())say_dim("Nessun evento presente nel calendario locale per questa data; non significa che non ci siano eventi.");
++
++    } else {o.historical_year=0; o.historical_operator=0; o.event_date.clear();}
++    ImGui::BeginDisabled(o.auto_area);
+     ImGui::Checkbox(tr_lit("Recorrido completo"), &s.whole);
+     tip(tr_lit("Genera la línea de punta a punta. Sin marcar, sólo el principio: sirve para probar rápido, porque el tiempo y el tamaño crecen con cada tile."));
+     if (!s.whole) {
+@@ -1154,9 +1187,10 @@
+     }
+     ImGui::Checkbox(tr_lit("Sólo las calles del recorrido"), &o.only_route);
+     tip(tr_lit("Las que cruzan salen sólo con sus primeros metros. El mapa se genera más rápido y anda con más fps."));
++    ImGui::EndDisabled();
+     if (!o.only_route) {
+         ImGui::SetNextItemWidth(-1.f);
+-        ImGui::SliderFloat("##corridor", &o.corridor_m, 60.f, 500.f, tr_lit("calles hasta a %.0f m del recorrido"));
++        ImGui::SliderFloat("##corridor", &o.corridor_m, o.auto_area ? 300.f : 60.f, o.auto_area ? 1000.f : 500.f, tr_lit("calles hasta a %.0f m del recorrido"));
+         tip(tr_lit("Qué tan lejos del recorrido llegan las calles y casas. Más ancho se ve más completo, pero tarda más, pesa más y baja los fps."));
+     }
+     ImGui::SeparatorText(tr_lit("Qué lleva"));
+@@ -1345,8 +1379,10 @@
+         if (ImGui::Button(label, ImVec2(quick, 34.f)) && !s.chosen.empty()) start_job(options());
+         tip(lacks.empty() ? tr_lit("Empieza ya, de fondo: podés seguir usando el editor y entrar al mapa mientras se completa.") : lacks.c_str());
+         ImGui::SameLine();
++        ImGui::BeginDisabled(s.opt.auto_area);
+         if (ImGui::Button(tr_lit("Ver recorrido y generar"), ImVec2(-1.f, 34.f)) && !s.chosen.empty()) open_route_preview(options(), start_job);
+         ImGui::EndDisabled();
++        ImGui::EndDisabled();
+         tip(lacks.empty() ? tr_lit("Muestra en pantalla completa las calles que se van a generar, para sumar o sacar antes de empezar.") : lacks.c_str());
+     }
+     ImGui::End();
+@@ -1360,7 +1396,7 @@
+ 
+ bool route_bus_combo(const char* id, std::string& bus) { return bus_combo(id, bus); }
+ 
+-void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around) {
++void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around, int historical_year, const std::string& archive_url) {
+     rg::keep_answers_in(omsi_root_for_merge() / ".feditor" / "osm" / "busquedas");
+     rg::Options go = is().opt;
+     go.omsi_root = omsi_root_for_merge();
+@@ -1370,11 +1406,18 @@
+     v.name = go.friendly;
+     v.lat = lat, v.lon = lon, v.around = around;
+     go.lines = {v};
++    go.auto_area = false; go.historical_year = 0; go.historical_operator = 0; go.event_date.clear();
+     go.gtfs_more = files_here();
+     go.only_route = false;
+     go.corridor_m = static_cast<float>(around);
+     go.max_tiles = 0;
+-    open_route_preview(go, start_job);
++    if (historical_year) {
++        go.historical_year = historical_year;
++        go.historical_archive_url = archive_url;
++        // The current preview queries modern OSM, so historical maps go directly to the worker.
++        is().strip_closed = false;
++        (void)rg::global_job().start(go);
++    } else open_route_preview(go, start_job);
+ }
+ 
+ void set_route_import_folder(const std::string& folder) { std::snprintf(is().folder, sizeof(is().folder), "%s", folder.c_str()); }
+diff --git a/tools/auto_area/export_verdi.cpp b/tools/auto_area/export_verdi.cpp
+new file mode 100644
+--- /dev/null
++++ b/tools/auto_area/export_verdi.cpp
+@@ -0,0 +1,10 @@
++#include "routegen/versilia_assets.hpp"
++#include <iostream>
++int main(int argc,char**argv){
++ if(argc!=2)return 2;
++ for(int n=1;n<=18;++n){
++   auto mesh=omsi::routegen::versilia::terminal_sign(n);
++   if(!omsi::routegen::versilia::save_static(argv[1],"verdi_terminal_"+std::to_string(n),mesh))return 1;
++   std::cout<<n<<": "<<mesh.vertices.size()<<" vertices\n";
++ }
++}
+diff --git a/tools/auto_area/export_versilia.cpp b/tools/auto_area/export_versilia.cpp
+new file mode 100644
+--- /dev/null
++++ b/tools/auto_area/export_versilia.cpp
+@@ -0,0 +1,14 @@
++#include "routegen/versilia_assets.hpp"
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++using namespace omsi;
++int main(int argc,char**argv){
++ if(argc!=2)return 2;std::filesystem::path d(argv[1]);std::filesystem::create_directories(d/"model");
++ for(const auto& item: {std::pair{"Scafo_Cantiere",routegen::versilia::shipyard()},std::pair{"Trasporto_Barca",routegen::versilia::transport()},std::pair{"Serra_Vivaio",routegen::versilia::nursery()},std::pair{"Camion_Logistica",routegen::versilia::logistics_truck()},std::pair{"Camion_Rifiuti",routegen::versilia::refuse_truck()},std::pair{"Spazzatrice",routegen::versilia::sweeper()},std::pair{"Centro_Raccolta",routegen::versilia::recycle_yard()},std::pair{"Stand_Festa_Rionale",routegen::versilia::rione_stall()},std::pair{"Stallo_Bus",routegen::versilia::bus_bay()},std::pair{"Manutenzione_Stradale",routegen::versilia::maintenance()},std::pair{"Ambulanza",routegen::versilia::ambulance()},std::pair{"Autobotte",routegen::versilia::tanker()},std::pair{"Bus_Servizio",routegen::versilia::service_bus()},std::pair{"Soccorso_Stradale",routegen::versilia::roadside_assistance()}}){
++  if(!routegen::versilia::save_static(d,item.first,item.second))return 1;
++  std::cout<<item.first<<" "<<item.second.vertices.size()<<" vertices, "<<item.second.triangles.size()<<" triangles\n";
++ }
++ if(!routegen::versilia::save_timed(d,"Manutenzione_Programmabile","Manutenzione_Stradale",12,25200,28800))return 1;
++ if(!routegen::versilia::save_night(d,"Cantiere_Notturno","Scafo_Cantiere","Trasporto_Barca"))return 1;
++}
+diff --git a/tools/auto_area/test_auto_area.cpp b/tools/auto_area/test_auto_area.cpp
+new file mode 100644
+--- /dev/null
++++ b/tools/auto_area/test_auto_area.cpp
+@@ -0,0 +1,37 @@
++#include "routegen/auto_area.hpp"
++#include "routegen/city_events.hpp"
++#include <cassert>
++#include <iostream>
++using namespace omsi::routegen;
++namespace omsi::routegen {
++const std::string& tag(const Tags& t,const char* k) {for(const auto& q:t)if(q.first==k)return q.second;static const std::string empty;return empty;}
++}
++int main() {
++    std::vector<std::vector<V2d>> lines{{{0,0},{1000,0},{1000,1000}}};
++    double d=0; auto p=closest_route_point(lines,{300,200},d);assert(p.x==300&&p.y==0&&d==200);
++    p=closest_route_point(lines,{1100,900},d);assert(p.x==1000&&p.y==900&&d==100);
++    p=closest_route_point(lines,{-100,-100},d);assert(p.x==0&&p.y==0);
++    std::vector<V2d> samples;sample_area_segment({0,0},{250,0},100,[&](V2d q){samples.push_back(q);});
++    assert(samples.size()==4&&samples.front().x==0&&samples.back().x==250);
++    assert(auto_bus_depot({{"amenity","bus_depot"}}));assert(auto_bus_depot({{"depot","bus"}}));
++    assert(!auto_bus_depot({{"landuse","depot"},{"depot","train"}}));assert(!auto_bus_depot({{"landuse","depot"}}));
++    assert(auto_industrial({{"landuse","industrial"},{"name","Cotone"}}));assert(!auto_industrial({{"landuse","residential"}}));
++    assert(auto_site_kind({{"name","SEA Ambiente"},{"landuse","industrial"}})=="sea");
++    assert(auto_site_kind({{"name","Autotrasporti Rossi"},{"office","company"}})=="logistics");
++    assert(auto_site_kind({{"amenity","recycling"},{"recycling_type","centre"}})=="waste");
++    assert(!auto_industrial({{"amenity","recycling"},{"recycling_type","container"}}));
++    assert(!auto_industrial({{"highway","residential"},{"name","Via della Logistica"}}));
++    assert(inside_site({{0,0},{10,0},{10,10},{0,10},{0,0}},{5,5}));
++    assert(!inside_site({{0,0},{10,0},{10,10},{0,10},{0,0}},{11,5}));
++    assert(azeglio_stop("Viareggio P.Za D'Azeglio"));
++    assert(pick_bus_bay(40,100,{40})==62);
++    assert(pick_bus_bay(10,20,{})<0);
++    assert(event_count_on("30/01/2027")==2);
++    assert(event_count_on("04/02/2027")==3);
++    assert(event_count_on("13/02/2027")==3);
++    assert(event_on("10/02/2027")&&event_on("10/02/2027")->name.find("Bicchio")!=std::string_view::npos);
++    assert(event_on("30/01/2027") && event_on("30/01/2027")->time=="16:00");
++    assert(!event_on("31/01/2027"));
++    assert(event_on("20/02/2027")->time=="16:00");
++    std::cout<<"Automatic area: Area and calendar assertions passed\n";
++}
+diff --git a/tools/auto_area/test_duty_plan.cpp b/tools/auto_area/test_duty_plan.cpp
+new file mode 100644
+--- /dev/null
++++ b/tools/auto_area/test_duty_plan.cpp
+@@ -0,0 +1,21 @@
++#include "routegen/duty_plan.hpp"
++#include <cassert>
++#include <filesystem>
++#include <iostream>
++using namespace omsi;
++using namespace omsi::routegen;
++int main(int argc,char**argv){
++    tt::TimeTableData d;
++    auto trip=[&](std::string name,int a,int b,std::string from,std::string to,float minutes){tt::Trip t;t.name=name;t.line="31";tt::TripStation s;s.object_id=a;s.name=from;t.stations.push_back(s);s.object_id=b;s.name=to;t.stations.push_back(s);tt::TripProfile p;p.minutes=minutes;t.profiles.push_back(p);d.trips.push_back(t);};
++    trip("out",1,2,"Deposito demo","Torre del Lago",10);
++    trip("a",2,3,"Torre del Lago","Piazza D'Azeglio",65);
++    trip("b",3,2,"Piazza D'Azeglio","Torre del Lago",65);
++    tt::Line l;l.name="31";tt::Tour t;t.number="1";t.day_mask=31;t.depot_name="Demo";t.trips={{"out",0,350},{"a",0,365},{"b",0,435},{"a",0,505},{"b",0,575},{"a",0,645}};l.tours.push_back(t);d.lines.push_back(l);
++    auto p=duty::plan(d,{"31"},{"a","b"},{"out"});
++    assert(p.legs.size()==6&&p.invalid==0&&p.legs[0].empty);
++    assert(p.legs[1].source=="GTFS adattato"&&p.legs[4].driver!=p.legs[3].driver);
++    assert(p.legs[1].start==365&&p.legs[1].end==430);
++    assert(duty::hm(1470)=="24:30");assert(duty::utf8_1252("\xE8")=="è");
++    if(argc>1){std::filesystem::create_directories(argv[1]);assert(duty::write(argv[1],p,d,{"a"}));}
++    std::cout<<"duty plan and announcement tests passed\n";
++}
+diff --git a/tools/auto_area/test_historical_operators.cpp b/tools/auto_area/test_historical_operators.cpp
+new file mode 100644
+--- /dev/null
++++ b/tools/auto_area/test_historical_operators.cpp
+@@ -0,0 +1,23 @@
++#include "routegen/historical_operators.hpp"
++#include <cassert>
++#include <set>
++using namespace omsi::routegen::historical;
++int main(){
++ assert(lucca_2007(2007,43.87,10.26));
++ assert(!lucca_2007(2026,43.87,10.26)&&!lucca_2007(2007,43.77,11.25));
++ Profile p;
++ auto a=p.select("E1","Autolinee Toscane",0,10.2);
++ auto b=p.select("E1","AT",0,10.5);
++ assert(a.op=="Lazzi"&&a.ref==b.ref&&a.op==b.op&&a.ref=="L001");
++ auto c=p.select("31","AT",0,10.5);
++ assert(c.op=="CLAP"&&c.ref=="C001");
++ auto d=p.select("37","AT",1,10.1);
++ assert(d.op=="CLAP"&&d.ref=="C002");
++ auto e=p.select("9","AT",2,10.6);
++ assert(e.op=="Lazzi"&&e.ref=="L002");
++ assert(allowed(a.op)&&allowed(c.op)&&!allowed("AT"));
++ assert(known_operator("CLAP S.p.A.")=="CLAP"&&known_operator("L.A. F.lli Lazzi")=="Lazzi");
++ assert(known_operator("VAIBUS CLAP Lazzi").empty());
++ std::set<std::string> ids;
++ for(int i=0;i<1100;++i)assert(ids.insert(p.select(std::to_string(i)+"test","AT",1,10.2).ref).second);
++}
+diff --git a/tools/auto_area/test_ibis_pack.cpp b/tools/auto_area/test_ibis_pack.cpp
+new file mode 100644
+--- /dev/null
++++ b/tools/auto_area/test_ibis_pack.cpp
+@@ -0,0 +1,21 @@
++#include "routegen/ibis_pack.hpp"
++#include <cassert>
++#include <iostream>
++using namespace omsi::routegen;
++int main(int argc,char**argv){
++    ibis::AnnounceState s;ibis::AnnounceInput in;
++    in.trip=1;in.stop=4;in.distance_m=160;in.speed_kmh=30;
++    assert(!ibis::update(s,in).next);
++    in.distance_m=140;assert(ibis::update(s,in).next);assert(!ibis::update(s,in).next);
++    in.distance_m=10;in.speed_kmh=0;assert(!ibis::update(s,in).arrival);
++    in.doors=true;in.terminal=true;in.departure_known=true;in.departure_min=14*60+35;
++    auto r=ibis::update(s,in);assert(r.arrival&&r.departure&&r.departure_min==875);
++    assert(!ibis::update(s,in).arrival&&!ibis::update(s,in).departure);
++    in.stop=5;in.distance_m=120;in.speed_kmh=20;in.doors=false;assert(ibis::update(s,in).next);
++    in.distance_m=5;in.speed_kmh=0;in.doors=true;in.terminal=false;assert(!ibis::update(s,in).departure);
++    assert(ibis::spoken_time(25*60+5)=="Prossima partenza alle ore 1 e 05.");
++    if(argc>1){omsi::tt::Hof h;omsi::tt::HofTerminus term;term.code=101;term.ident="Piazza D'Azeglio";h.termini.push_back(term);
++       omsi::tt::HofTrip t;t.code=3101;t.line="31";t.terminus=101;t.stops={"Torre del Lago","Piazza D'Azeglio"};h.trips.push_back(t);
++       assert(ibis::export_codes(argv[1],h,[](const std::string& s){return s;}));}
++    std::cout<<"IBIS proximity and code export tests passed\n";
++}
+diff --git a/tools/auto_area/test_service_events.cpp b/tools/auto_area/test_service_events.cpp
+new file mode 100644
+--- /dev/null
++++ b/tools/auto_area/test_service_events.cpp
+@@ -0,0 +1,26 @@
++#include "routegen/service_events.hpp"
++#include <cassert>
++#include <filesystem>
++#include <iostream>
++using namespace omsi::routegen;
++namespace omsi::routegen {
++const std::string& tag(const Tags& t,const char* k){for(const auto& q:t)if(q.first==k)return q.second;static const std::string empty;return empty;}
++}
++int main(int argc,char** argv){
++    using namespace service;
++    assert(kind({{"healthcare","hospital"}})=="hospital");
++    assert(kind({{"amenity","school"}})=="school");
++    assert(kind({{"shop","supermarket"}})=="supermarket");
++    assert(kind({{"amenity","fuel"}})=="fuel");
++    assert(kind({{"amenity","marketplace"}})=="market");
++    assert(kind({{"highway","residential"}}).empty());
++    const auto a=schedule("21|maintenance",1,6,12,45), b=schedule("21|maintenance",2,6,12,45);
++    assert(a.day>=1&&a.day<=28&&a.from>=21600&&a.to<=86400);
++    assert(a.day!=b.day||a.from!=b.from);
++    assert(active(a,a.day,a.from)&&!active(a,a.day,a.to)&&!active(a,a.day%28+1,a.from));
++    assert(html("<script>&")=="&lt;script&gt;&amp;");
++    assert(csv("a,\"b")=="\"a,\"\"b\"");
++    assert(hm(25200)=="07:00");
++    if(argc>1){std::filesystem::create_directories(argv[1]);assert(write_dispatch(argv[1],{{a,"21","Esempio non geolocalizzato","Manutenzione","Scenario di prova, non avviso reale.",true},{b,"21","Deposito di esempio","Cambio turno","Messaggio simulato.",false}}));}
++    std::cout<<"service events: tests passed\n";
++}
+diff --git a/tools/auto_area/test_verdi_terminal.cpp b/tools/auto_area/test_verdi_terminal.cpp
+new file mode 100644
+--- /dev/null
++++ b/tools/auto_area/test_verdi_terminal.cpp
+@@ -0,0 +1,20 @@
++#include "routegen/verdi_terminal.hpp"
++#include <cassert>
++#include <filesystem>
++using namespace omsi::routegen::verdi;
++int main(int argc,char** argv){
++ assert(stands.size()==18 && stand("E1","Viareggio",480)==11 && stand("E1","Viareggio",490)==9);
++ assert(stand("E2","Viareggio")==8 && stand("E2","Pietrasanta")==12 && stand("E2","")==0);
++ assert(stand("E8","ITIS")==16 && stand("E8","Altopascio")==13 && stand("E18","Vorno")==17);
++ assert(stand("DD","Firenze")==10 && stand("E3","Pisa")==7);
++ assert(physical("Lucca P.le Verdi - Terminal 12")==12 && physical("Lucca Verdi")==0);
++ assert(is_terminal("Lucca P.le Verdi")&&!is_terminal("Viareggio Marco Polo"));
++ assert(photo_period("07/12/2026")&&photo_period("10/06/2027")&&!photo_period("06/12/2026")&&!photo_period("11/06/2027")&&!photo_period("01/01/2007"));
++ if(argc==2){std::filesystem::create_directories(argv[1]);assert(write_board(argv[1],{
++ {480,127,11,0,"E1","Viareggio via A11","Demo","E1-demo","Lucca P.le Verdi","Eccezione da foto","Migliarino / Torre del Lago"},
++ {495,127,8,0,"E2","Viareggio / Camaiore","Demo","E2-demo","Lucca P.le Verdi","Orario dimostrativo","Massarosa / Montramito"},
++ {520,31,7,0,"E3","Pisa","Demo","E3-demo","Lucca P.le Verdi","Orario dimostrativo","San Giuliano Terme"},
++ {540,127,12,0,"E2","Pietrasanta","Demo","E2b-demo","Lucca P.le Verdi","Orario dimostrativo","Pian di Mommio"},
++ {560,31,10,0,"DD","Firenze","Demo","DD-demo","Lucca P.le Verdi","Orario dimostrativo","Hub T2 Guidoni"}
++ },"30/12/2026",true));}
++}
+diff --git a/tools/historical/announcements.ps1 b/tools/historical/announcements.ps1
+new file mode 100644
+--- /dev/null
++++ b/tools/historical/announcements.ps1
+@@ -0,0 +1,76 @@
++﻿param([Parameter(Mandatory=$true)][string]$MapDir,[string]$OmsiRoot='', [string]$HofFolder='')
++$ErrorActionPreference='Stop'
++$root=Join-Path $MapDir 'Annunci_Feditor'
++New-Item -ItemType Directory -Force -Path $root | Out-Null
++$report=Join-Path $root 'stato.txt'
++$notes=New-Object 'System.Collections.Generic.List[string]'
++try {
++    Add-Type -AssemblyName System.Speech
++    $s=New-Object System.Speech.Synthesis.SpeechSynthesizer
++    $voices=@($s.GetInstalledVoices() | Where-Object { $_.Enabled })
++    $it=$voices | Where-Object { $_.VoiceInfo.Culture.Name -like 'it-*' -and $_.VoiceInfo.Name -match 'Paola' } | Select-Object -First 1
++    if(!$it){$it=$voices | Where-Object { $_.VoiceInfo.Culture.Name -like 'it-*' } | Select-Object -First 1}
++    if(!$it){throw 'Nessuna voce italiana SAPI installata; installare una voce autorizzata, ad esempio Loquendo Paola se compatibile con SAPI.'}
++    if($it.VoiceInfo.Name -notmatch 'Paola'){$notes.Add("Paola non disponibile in SAPI: utilizzata voce italiana $($it.VoiceInfo.Name).")}
++    $en=$voices | Where-Object {$_.VoiceInfo.Culture.Name -like 'en-*'} | Select-Object -First 1
++    $notes.Add("Italiano: $($it.VoiceInfo.Name).")
++    if($en){$notes.Add("Inglese: $($en.VoiceInfo.Name).")}else{$notes.Add('Voce inglese assente; annunci inglesi non generati.')}
++    $s.Rate=-1
++    $format=[System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(22050,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono)
++    $hofRoot=$null
++    if($OmsiRoot -and $HofFolder -match '^Feditor_[0-9]+$'){
++        $candidate=Join-Path (Join-Path $OmsiRoot 'Vehicles\Announcements') $HofFolder
++        $marker=Join-Path $candidate '.feditor_owner.txt'
++        $identity=[IO.Path]::GetFullPath($MapDir)
++        if(!(Test-Path -LiteralPath $candidate)){
++            New-Item -ItemType Directory -Path $candidate -Force | Out-Null
++            Set-Content -LiteralPath $marker -Value $identity -Encoding UTF8
++        }
++        if((Test-Path -LiteralPath $marker) -and ((Get-Content -LiteralPath $marker -Raw).Trim() -eq $identity)){$hofRoot=$candidate}
++        else{$notes.Add('Cartella annunci HOF già esistente e non riconosciuta: nessun file originale modificato.')}
++    }
++    $rows=Import-Csv -Encoding UTF8 (Join-Path $MapDir 'feditor_annunci.csv')
++    # Give priority to Italian route/next-stop recordings; English optional last.
++    $rows=$rows | Sort-Object @{Expression={if($_.lingua -like 'en-*'){3}elseif($_.tipo -eq 'PROSSIMA_PARTENZA'){2}elseif($_.tipo -eq 'ARRIVO'){1}else{0}}}
++    $count=0;$linked=0;$skipped=0
++    foreach($row in $rows){
++        if($row.file_wav -notmatch '^annuncio_[0-9]+\.wav$'){continue}
++        $v=if($row.lingua -like 'en-*'){$en}else{$it}
++        if(!$v){$skipped++;continue}
++        $s.SelectVoice($v.VoiceInfo.Name)
++        $path=Join-Path $root $row.file_wav
++        $tmp="$path.tmp";$sig="$path.sha256"
++        $volume=if($row.canale -eq 'ESTERNO'){100}else{82}
++        $sha=[Security.Cryptography.SHA256]::Create()
++        $digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$($v.VoiceInfo.Name)|$volume|$($row.testo)")))
++        $sha.Dispose()
++        $fresh=(Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path).Length -gt 44) -and (Test-Path -LiteralPath $sig) -and ((Get-Content -LiteralPath $sig -Raw).Trim() -eq $digest)
++        if(!$fresh){
++            $s.Volume=$volume
++            $s.SetOutputToWaveFile($tmp,$format)
++            $s.Speak([string]$row.testo)
++            $s.SetOutputToNull()
++            Move-Item -LiteralPath $tmp -Destination $path -Force
++            Set-Content -LiteralPath $sig -Value $digest -Encoding ASCII
++        }
++        $count++
++        if($hofRoot -and $row.fermata_hof -and $row.tipo -eq 'PROSSIMA_FERMATA'){
++            $stop=[string]$row.fermata_hof
++            # Exact stop identifiers only; never change a filename and pretend it matches HOF.
++            if($stop.Length -le 180 -and $stop.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -lt 0 -and $stop -notmatch '[. ]$' -and $stop -notmatch '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)'){
++                $dest=Join-Path $hofRoot ($stop+'.wav')
++                if(!(Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath ($dest+'.feditor'))){
++                    Copy-Item -LiteralPath $path -Destination $dest -Force
++                    Set-Content -LiteralPath ($dest+'.feditor') -Value 'Generated by Feditor' -Encoding ASCII
++                    $linked++
++                }
++            }else{$notes.Add("Nome fermata non valido per file HOF: $stop (WAV numerato presente).")}
++        }
++    }
++    $s.Dispose()
++    $notes.Add("Annunci disponibili: $count; collegati per nome HOF: $linked; voce mancante: $skipped. PCM 22050 Hz mono. Gli altri canali richiedono un adattatore del bus.")
++    $notes | Set-Content -Encoding UTF8 $report
++} catch {
++    $notes.Add($_.Exception.Message);$notes | Set-Content -Encoding UTF8 $report
++    exit 1
++}
+diff --git a/tools/historical/at_alerts.py b/tools/historical/at_alerts.py
+new file mode 100644
+--- /dev/null
++++ b/tools/historical/at_alerts.py
+@@ -0,0 +1,180 @@
++"""AT website + public Tuscany GTFS-RT importer and conservative simulation detour planner."""
++import argparse, csv, datetime as dt, heapq, io, json, re, unicodedata, urllib.request, urllib.parse, zipfile
++from collections import defaultdict
++from html.parser import HTMLParser
++from pathlib import Path
++from zoneinfo import ZoneInfo
++FEED="https://regionetoscana.smartregion.toscana.it/mobility/artifacts/gtfs-rt/alerts"
++AT="https://www.at-bus.it"
++ATTRIBUTION="Regione Toscana, https://dati.toscana.it/dataset/rt-oraritr (CC BY); Autolinee Toscane official notices"
++def download(url,cap=8_000_000):
++    with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Feditor-AT-calendar/1.0"}),timeout=15) as f:
++        data=f.read(cap+1)
++        if len(data)>cap: raise ValueError("Response too large")
++        return data
++def official(url):
++    p=urllib.parse.urlparse(url)
++    return p.scheme=="https" and p.netloc in ("www.at-bus.it","at-bus.it")
++class Page(HTMLParser):
++    def __init__(self): super().__init__();self.links=[];self.words=[];self.ignore=0
++    def handle_starttag(self,t,a):
++        a=dict(a)
++        if t in ('style','script'): self.ignore+=1
++        if t=='a' and 'href' in a:
++            url=urllib.parse.urljoin(AT,a['href'])
++            if official(url) and '/it/viaggia/avvisi/' in url:self.links.append(url)
++    def handle_endtag(self,t):
++        if t in ('style','script') and self.ignore:self.ignore-=1
++    def handle_data(self,s):
++        if not self.ignore and s.strip():self.words.append(s.strip())
++def page(raw):
++    p=Page();p.feed(raw.decode("utf-8","replace"));return p
++def norm(s):
++    s=unicodedata.normalize("NFKD",s.casefold());s=''.join(c for c in s if not unicodedata.combining(c))
++    return ' '.join(re.findall(r'[a-z0-9]+',s))
++def street(s):
++    s=norm(s);return re.sub(r'^(via|viale|piazza|corso|strada|v le|p za) ','',s)
++def italian(trans):
++    choices=list(trans.translation)
++    return next((x.text for x in choices if x.language.lower().startswith('it')),choices[0].text if choices else '')
++def parse_feed(raw,when):
++    from google.transit import gtfs_realtime_pb2 as g
++    f=g.FeedMessage();f.ParseFromString(raw); out=[]
++    for e in f.entity:
++        if not e.HasField("alert"):continue
++        a=e.alert
++        if not a.active_period:continue # no date evidence
++        ts=int(when.timestamp())
++        if not any((not x.HasField("start") or x.start<=ts) and (not x.HasField("end") or ts<x.end) for x in a.active_period):continue
++        if not a.informed_entity:continue
++        refs=sorted({x.route_id for x in a.informed_entity if x.route_id and not x.HasField('trip') and not x.stop_id})
++        out.append({"id":e.id,"title":italian(a.header_text),"text":italian(a.description_text),"route_ids":refs,"source":FEED,"url":italian(a.url),"effect":int(a.effect)})
++    return out, f.header.timestamp
++def selected_route_id(path,trip,op):
++    if not path or not trip or 'toscane' not in norm(op):return ''
++    try:
++        with zipfile.ZipFile(path) as z:
++            with z.open('trips.txt') as f:
++                for r in csv.DictReader(io.TextIOWrapper(f,encoding='utf-8-sig')):
++                    if r['trip_id']==trip:return r['route_id']
++    except (OSError,ValueError,KeyError,zipfile.BadZipFile):pass
++    return ''
++def website_line(ref,place,name):
++    # Verified AT URL scheme for Viareggio and Lucca. Uncertain localities are not guessed.
++    p=norm(place+' '+name)
++    if not re.fullmatch(r'[A-Za-z0-9+_-]{1,12}',ref):return ''
++    if 'viareggio' in p and ref.isdigit():group='viareggio-urbano'
++    elif 'lucca' in p and re.fullmatch(r'E\d+',ref,re.I):group='lucca-extraurbano'
++    else:return ''
++    return f'{AT}/it/linee-e-orari/{group}-{ref.lower()}'
++def website_notices(url,when,get=download):
++    if not url:return []
++    root=page(get(url));out=[]
++    for link in list(dict.fromkeys(root.links))[:30]:
++        p=page(get(link));txt=' '.join(p.words)
++        # parse full calendar dates as displayed on the official detail page.
++        m=re.search(r"Data d['’]inizio\s*:?\s*(\d{2}/\d{2}/\d{4}).{0,80}?Data di fine\s*:?\s*(\d{2}/\d{2}/\d{4})",txt,re.I)
++        if not m:continue
++        try:start,end=(dt.datetime.strptime(x,"%d/%m/%Y").date() for x in m.groups())
++        except ValueError:continue
++        if start<=when.date()<=end:
++            out.append({"title":link.rsplit('/',1)[-1],"source":link,"text":txt,"route_ids":[],"day_only":True})
++    return out
++# Only a fully specified street segment closure is eligible. No "via" guessing from turn-by-turn prose.
++ROAD=r"(?:Via(?:le)?|Piazza|Corso|Strada)\s+[\wÀ-ÿ’' .-]+?"
++CLOSED=re.compile(r"(?:chius[aoie]\s+(?:al transito|al traffico)\s+(?:il |la |i |le )?|chiusura\s+(?:di |del |della )?)(?P<road>"+ROAD+r")\s*,?\s*(?:nel tratto\s+)?(?:tra|fra)\s+(?P<a>"+ROAD+r")\s+e\s+(?P<b>"+ROAD+r")(?=\s*[,;:.]|\s+(?:pertanto|contestualmente|fino)\b|$)",re.I)
++def closure_specs(text):
++    return [tuple(x.strip() for x in m.groups()) for m in CLOSED.finditer(text)]
++def pair(a,b):return tuple(sorted((a,b)))
++def shortest(adj,start,goal,blocked,forbidden,maxcost=4000):
++    q=[(0,start)];dist={start:0};prev={}
++    while q:
++        d,u=heapq.heappop(q)
++        if d!=dist[u]:continue
++        if u==goal:
++            path=[u]
++            while u in prev:u=prev[u];path.append(u)
++            return path[::-1]
++        if d>maxcost:continue
++        for v,w,_,_ in adj[u]:
++            nd=d+w
++            if pair(u,v) in blocked or (v in forbidden and v!=goal) or nd>=dist.get(v,float('inf')) or nd>maxcost:continue
++            dist[v]=nd;prev[v]=u;heapq.heappush(q,(nd,v))
++    return None
++def resolve(spec,edges,route):
++    road,a,b=map(street,spec);nodes=defaultdict(set);adj=defaultdict(list)
++    for u,v,length,name,way in edges:
++        n=street(name)
++        if n:nodes[n].update((u,v))
++        if n==road:
++            adj[u].append((v,length,name,way));adj[v].append((u,length,name,way))
++    starts=nodes[road]&nodes[a];ends=nodes[road]&nodes[b]
++    # Explicit, unique intersections only.
++    if len(starts)!=1 or len(ends)!=1:return None
++    start,goal=next(iter(starts)),next(iter(ends))
++    p=shortest(adj,start,goal,set(),set())
++    if not p or len(p)<2:return None
++    blocked={pair(x,y) for x,y in zip(p,p[1:])}
++    if not any(pair(x,y) in blocked for x,y in zip(route,route[1:])):return set()
++    return blocked
++def reroute(route,edges,blocked,restricted):
++    adj=defaultdict(list)
++    for u,v,length,name,way in edges:adj[u].append((v,length,name,way))
++    result=[route[0]];i=0
++    while i<len(route)-1:
++        if pair(route[i],route[i+1]) not in blocked:result.append(route[i+1]);i+=1;continue
++        j=i+1
++        while j<len(route)-1 and pair(route[j],route[j+1]) in blocked:j+=1
++        # No guessing at turn-restricted junctions; no U-turn or loop through prior/future route nodes.
++        if route[i] in restricted or route[j] in restricted:return None
++        forbidden=set(restricted)|set(result[:-1])|set(route[j+1:])
++        p=shortest(adj,route[i],route[j],blocked,forbidden)
++        if not p:return None
++        result.extend(p[1:]);i=j
++    return result if all(pair(a,b) not in blocked for a,b in zip(result,result[1:])) else None
++def run(input_path,output_path,get=download):
++    # TSV, produced by Feditor. No command execution from notice text.
++    routes=[];edges=[];restricted=set();when=None
++    for line in Path(input_path).read_text(encoding="utf-8").splitlines():
++        p=line.split('\t')
++        if p[0]=='date':when=dt.datetime.strptime(p[1]+' '+p[2],'%d/%m/%Y %H:%M').replace(tzinfo=ZoneInfo('Europe/Rome'))
++        elif p[0]=='route':routes.append((p[1],p[2],p[3],p[4],p[5],p[6],[int(x) for x in p[7].split(',') if x]))
++        elif p[0]=='edge':edges.append((int(p[1]),int(p[2]),float(p[3]),p[4],int(p[5])))
++        elif p[0]=='restricted':restricted.add(int(p[1]))
++    report={"when":when.isoformat(),"attribution":ATTRIBUTION,"routes":[],"errors":[]}
++    try: alerts,stamp=parse_feed(get(FEED),when);report['feed_timestamp']=stamp
++    except Exception as e:alerts=[];report['errors'].append(f'GTFS-RT: {type(e).__name__}')
++    paths=[]
++    for idx,(ref,place,name,op,trip,zip_path,route) in enumerate(routes):
++        rid=selected_route_id(zip_path,trip,op)
++        relevant=[a for a in alerts if rid and rid in a['route_ids']]
++        # Website pages are fetched even when the feed has matching alerts.
++        try:web=website_notices(website_line(ref,place,name),when,get)
++        except Exception as e:web=[];report['errors'].append(f'AT website {ref}: {type(e).__name__}')
++        info={"line":ref,"route_id":rid,"alerts":relevant+web,"status":"no_verified_detour"}
++        blocked=set();unresolved=False;specs=[]
++        for a in relevant:
++            # Effect DETOUR (4); trip/stop-specific alerts and day-only website notices are report-only.
++            if a['effect']!=4:continue
++            found=closure_specs(a['text']);specs+=found
++            # Multiple closures / recurring schedules require more detailed parsing.
++            if (not found or re.search(r"chius[ei]\s+al|ogni\s+|tutti i|contestualmente|chiusura.*chiusura",a['text'],re.I|re.S)
++                    or len(re.findall(r"\bchius[aoie]\b",a['text'],re.I))>1):
++                unresolved=True
++            for spec in found:
++                b=resolve(spec,edges,route)
++                if b is None:unresolved=True
++                else:blocked|=b
++        info['closures']=specs
++        if blocked and not unresolved:
++            p=reroute(route,edges,blocked,restricted)
++            if p and p!=route:paths.append((idx,p));info['status']='simulation_detour_calculated'
++            else:info['status']='no_safe_alternative'
++        elif unresolved:info['status']='ambiguous_or_unparsed_closure'
++        report['routes'].append(info)
++    out=Path(output_path);out.write_text(''.join(f'{i}\t'+','.join(map(str,p))+'\n' for i,p in paths),encoding='utf-8')
++    out.with_suffix('.report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
++    return report
++def main(argv=None):
++    p=argparse.ArgumentParser();p.add_argument('input');p.add_argument('output');a=p.parse_args(argv);run(a.input,a.output)
++if __name__=='__main__':main()
+diff --git a/tools/historical/history_fetch.py b/tools/historical/history_fetch.py
+new file mode 100644
+--- /dev/null
++++ b/tools/historical/history_fetch.py
+@@ -0,0 +1,270 @@
++#!/usr/bin/env python3
++"""Historical OSM adapter for Feditor. AGPL-3.0; see repository LICENSE."""
++import argparse
++import datetime as dt
++import io
++import math
++import json
++import os
++from pathlib import Path
++import struct
++import sys
++import urllib.parse
++import urllib.request
++
++BASE = "https://api.heigit.org/ohsome-api/v2"
++MIN_YEAR = 2007
++FILTER = "(highway=* or building=* or natural=* or landuse=* or leisure=* or amenity=* or railway=* or waterway=* or public_transport=* or barrier=* or historic=* or tourism=* or man_made=* or shop=* or depot=* or industrial=* or office=*)"
++
++def timestamp(year):
++    if not MIN_YEAR <= year <= dt.date.today().year:
++        raise ValueError("Year must be between 2007 and the current year")
++    if year == dt.date.today().year:
++        return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++    return f"{year}-12-31T23:59:59Z"
++
++def request(url, data=None, headers=None, timeout=100):
++    h = {"User-Agent": "Feditor-Historical/1.0 (OSM map editor)"}
++    h.update(headers or {})
++    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:
++        return r.read()
++
++def read_wkb(raw):
++    """Parse 2D WKB types used by the documented ohsome schema."""
++    data = memoryview(raw)
++    def parse(pos):
++        endian = {0: ">", 1: "<"}[data[pos]]
++        pos += 1
++        def take(fmt):
++            nonlocal pos
++            result = struct.unpack_from(endian + fmt, data, pos)
++            pos += struct.calcsize(endian + fmt)
++            return result[0] if len(result) == 1 else result
++        kind = take("I")
++        def points():
++            return [take("dd") for _ in range(take("I"))]
++        if kind == 1: value = take("dd")
++        elif kind == 2: value = points()
++        elif kind == 3: value = [points() for _ in range(take("I"))]
++        elif kind in (4, 5, 6, 7):
++            value = []
++            for _ in range(take("I")):
++                k, v, pos = parse(pos)
++                value.append((k, v))
++        else: raise ValueError(f"Unsupported WKB type {kind}")
++        return kind, value, pos
++    kind, value, end = parse(0)
++    if end != len(data): raise ValueError("Invalid WKB length")
++    return kind, value
++
++def convert(rows):
++    # ohsome geometries have no original node references. Rejoin coincident
++    # vertices only at the same road level; this remains approximate topology.
++    nodes, ways, relations = {}, [], []
++    coords = {}
++    next_id = -1
++    def vertex(p, level="", tags=None, real_id=None):
++        nonlocal next_id
++        x, y = p
++        key = (round(x, 7), round(y, 7), level)
++        if key in coords:
++            ident = coords[key]
++            if tags: nodes[ident]["tags"].update(tags)
++            return ident
++        ident = real_id if real_id is not None else next_id
++        if real_id is None: next_id -= 1
++        coords[key] = ident
++        nodes[ident] = {"type":"node","id":ident,"lon":x,"lat":y,"tags":dict(tags or {})}
++        return ident
++    way_ids = set()
++    def way(points, tags, ident=None):
++        nonlocal next_id
++        if ident is None or ident in way_ids:
++            ident = next_id
++            next_id -= 1
++        level = str(tags.get("layer", "0")) if "highway" in tags else "feature"
++        if tags.get("bridge") not in (None,"no") and level == "0": level = "bridge"
++        if tags.get("tunnel") not in (None,"no") and level == "0": level = "tunnel"
++        refs = [vertex(p, level) for p in points]
++        if len(set(refs)) < 2: return None
++        way_ids.add(ident)
++        ways.append({"type":"way","id":ident,"nodes":refs,"tags":tags})
++        return ident
++    rows = list(rows)
++    for r in rows:
++        if r["osm_type"] != "node": continue
++        tags = dict(r["tags"] or [])
++        kind, p = read_wkb(r["geom"])
++        if kind == 1:
++            level = str(tags.get("layer","0"))
++            vertex(p, level, tags, int(r["osm_id"]))
++    for r in rows:
++        if r["osm_type"] == "node": continue
++        tags = dict(r["tags"] or [])
++        kind, g = read_wkb(r["geom"])
++        ident = int(r["osm_id"])
++        if kind == 2 and r["osm_type"] == "way":
++            way(g, tags, ident)
++        elif kind == 3 and r["osm_type"] == "way" and len(g) == 1:
++            way(g[0], tags, ident)
++        elif kind in (3,6):
++            members = []
++            polygons = [g] if kind == 3 else [v for k,v in g if k == 3]
++            for polygon in polygons:
++                for i, ring in enumerate(polygon):
++                    ref = way(ring, {})
++                    if ref is not None: members.append({"type":"way","ref":ref,"role":"inner" if i else "outer"})
++            if members:
++                relations.append({"type":"relation","id":ident,"members":members,"tags":dict(tags,type="multipolygon")})
++    return {"elements":list(nodes.values()) + ways + relations}
++
++def ohsome_rows(bbox, date):
++    key = os.environ.get("OHSOME_API_KEY")
++    if not key:
++        raise RuntimeError("Set OHSOME_API_KEY (free HeiGIT account) before starting Feditor")
++    import pyarrow.parquet as pq
++    payload = {"aoi":bbox,"time":date,"filter":FILTER,"clip":False}
++    raw = request(BASE+"/extraction/features.parquet", json.dumps(payload).encode(),
++                  {"Content-Type":"application/json","authorization":key})
++    table = pq.read_table(io.BytesIO(raw), columns=["osm_type","osm_id","tags","geom"])
++    return table.to_pylist()
++
++def ohsome(bbox, date):
++    return convert(ohsome_rows(bbox,date))
++
++def sectors(bbox):
++    w,s,e,n=bbox
++    cols=max(1,math.ceil((e-w)/.20))
++    rows=max(1,math.ceil((n-s)/.20))
++    if cols*rows>80:
++        raise ValueError("Historical area exceeds 80 download sectors; use shorter route sections.")
++    return [[w+(e-w)*i/cols,s+(n-s)*j/rows,w+(e-w)*(i+1)/cols,s+(n-s)*(j+1)/rows]
++            for i in range(cols) for j in range(rows)]
++
++def download_snapshot(bbox,date,source):
++    boxes=sectors(bbox)
++    if len(boxes)==1:
++        return ohsome(bbox,date) if source=="ohsome-v2" else overpass(bbox,date)
++    merged={}
++    if source=="ohsome-v2":
++        # Deduplicate original objects before constructing synthetic node IDs, avoiding cross-sector ID collisions.
++        for box in boxes:
++            for row in ohsome_rows(box,date):
++                merged[(row["osm_type"],row["osm_id"])]=row
++            if len(merged)>1500000: raise RuntimeError("Historical object limit exceeded")
++        return convert(merged.values())
++    for box in boxes:
++        for obj in overpass(box,date)["elements"]:
++            k=(obj["type"],obj["id"])
++            if k not in merged: merged[k]=obj
++            else:
++                # A skeleton copy must not overwrite tags or geometry from a prior sector.
++                merged[k].update(obj)
++        if len(merged)>1500000: raise RuntimeError("Historical object limit exceeded")
++    return {"elements":list(merged.values())}
++
++def overpass(bbox, date):
++    if date < "2012-09-12T06:55:00Z":
++        raise ValueError("Overpass cannot return pre-September 2012 data")
++    w,s,e,n = bbox
++    bb = f"({s},{w},{n},{e})"
++    keys = "highway building natural landuse leisure amenity railway waterway public_transport barrier historic tourism man_made shop depot industrial office".split()
++    body = "".join(f"nwr[{k}]{bb};" for k in keys) + f"rel[type=route][route~\"^(bus|trolleybus|minibus)$\"]{bb};"
++    q = f'[out:json][timeout:90][date:"{date}"];({body})->.a;.a out body;.a >;out skel qt;'
++    data = json.loads(request("https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data":q}).encode(),
++                              {"Content-Type":"application/x-www-form-urlencoded"},130))
++    if "elements" not in data or data.get("remark"):
++        raise RuntimeError("Incomplete Overpass response")
++    return data
++
++def archive(url, date):
++    if not url: return None
++    target = urllib.parse.urlparse(url)
++    if target.scheme not in ("http","https") or not target.netloc:
++        raise ValueError("Archive URL must start with https:// or http://")
++    stamp = date[:10].replace("-","")
++    raw = request("https://archive.org/wayback/available?"+urllib.parse.urlencode({"url":url,"timestamp":stamp}),timeout=15)
++    hit = json.loads(raw).get("archived_snapshots",{}).get("closest",{})
++    return {"requested_url":url,"capture":hit.get("timestamp"),"url":hit.get("url"),
++            "same_year":str(hit.get("timestamp",""))[:4] == date[:4],
++            "available":hit.get("available",False)}
++
++def atomic_json(path, obj):
++    tmp = path.with_suffix(path.suffix+".tmp")
++    tmp.write_text(json.dumps(obj,ensure_ascii=True),encoding="utf-8")
++    tmp.replace(path)
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument("request",type=Path)
++    parser.add_argument("output",type=Path)
++    args = parser.parse_args()
++    req = json.loads(args.request.read_text(encoding="utf-8"))
++    year = int(req["year"])
++    date = timestamp(year)
++    bbox = req["bbox"]
++    w,s,e,n = bbox
++    if not (-180 <= w < e <= 180 and -90 <= s < n <= 90 and e-w < 3 and n-s < 3):
++        raise ValueError("Invalid or oversized bounding box")
++    source = "ohsome-v2" if year < 2012 or os.environ.get("OHSOME_API_KEY") else "overpass-history"
++    report = {"year":year,"timestamp":date,"bbox":bbox,"source":source,"roads":0,"download_sectors":len(sectors(bbox)),
++              "attribution":"© OpenStreetMap contributors (ODbL), https://www.openstreetmap.org/copyright",
++              "warnings":["Historical OSM is a record of what was mapped at that time, not complete real-world history.",
++                          "Terrain height and generic scenery are not historical reconstructions.",
++                          "No timetables, liveries or vehicles are inferred from archive pages."]}
++    if source == "ohsome-v2": report["warnings"].append("Original OSM node topology is unavailable; coincident vertices at the same level are joined approximately.")
++    urls = [req.get("archive_url","")]
++    if year == 2007 and 43.65 <= (s+n)/2 <= 44.1 and 10.1 <= (w+e)/2 <= 10.7:
++        report["regional_profile"] = {"operators":["CLAP","Lazzi"],"service_brand":"VAIBUS",
++            "policy":"User-selected simulation whitelist, not an exhaustive historical company list",
++            "historical_context":["CLAP","L.A. F.lli Lazzi","C.LU.B."],
++            "scope":"Lucca province, 2007; simulation only, not a confirmed individual route",
++            "source":"https://www.handysuperabile.org/wp-content/uploads/2016/05/GUIDA-TURISTICA-DI-LUCCA.pdf"}
++        urls.extend(["http://www.lazzi.it","http://www.luccavirtuale.it/clap"])
++    def collect_archives():
++        report["wayback"] = []
++        for url in dict.fromkeys(filter(None,urls)):
++            try:
++                hit=archive(url,date)
++                if hit: report["wayback"].append(hit)
++            except Exception as exc:
++                report["wayback"].append({"requested_url":url,"error":type(exc).__name__})
++        report["wayback_use"]="Evidence references only; captures outside target year are not evidence of that year. No road geometry inferred."
++    try:
++        data = download_snapshot(bbox,date,source)
++        count = sum(x["type"]=="way" and "highway" in x.get("tags",{}) for x in data["elements"])
++        if not count:
++            raise RuntimeError("No roads mapped in the requested year/area. No modern fallback used.")
++    except Exception as exc:
++        # Even if the geometry provider fails (including missing API key),
++        # look for archive evidence and retain the result without inventing roads.
++        report["geometry_status"]="unavailable"
++        report["geometry_error"]=type(exc).__name__
++        collect_archives()
++        atomic_json(args.output.with_suffix(".report.json"),report)
++        raise RuntimeError(f"{exc}. Wayback evidence report: {args.output.with_suffix('.report.json')}. No map generated from undated geometry.") from exc
++    report["geometry_status"]="dated_snapshot"
++    report["roads"]=count
++    report["osm_operators"] = sorted({x.get("tags",{}).get("operator") for x in data["elements"]
++        if x.get("tags",{}).get("operator") and (x.get("tags",{}).get("route") in ("bus","trolleybus","minibus")
++        or x.get("tags",{}).get("highway") == "bus_stop")})
++    collect_archives()
++    atomic_json(args.output,data)
++    atomic_json(args.output.with_suffix(".report.json"),report)
++
++if __name__ == "__main__":
++    try:
++        if len(sys.argv)>1 and sys.argv[1]=="--alerts":
++            import at_alerts
++            at_alerts.main(sys.argv[2:])
++        else: main()
++    except Exception as exc:
++        # Never print authentication headers/API key.
++        message = str(exc)
++        key = os.environ.get("OHSOME_API_KEY")
++        if key: message = message.replace(key, "[redacted]")
++        if len(sys.argv) >= 3:
++            try: Path(sys.argv[2]).with_suffix(".error.txt").write_text(message, encoding="utf-8")
++            except OSError: pass
++        print(message,file=sys.stderr)
++        sys.exit(1)
+diff --git a/tools/historical/requirements.txt b/tools/historical/requirements.txt
+new file mode 100644
+--- /dev/null
++++ b/tools/historical/requirements.txt
+@@ -0,0 +1,3 @@
++pyarrow>=24.0.0
++gtfs-realtime-bindings>=1.0.0
++tzdata
+diff --git a/tools/historical/test_at_alerts.py b/tools/historical/test_at_alerts.py
+new file mode 100644
+--- /dev/null
++++ b/tools/historical/test_at_alerts.py
+@@ -0,0 +1,28 @@
++import datetime as dt, tempfile, unittest, struct, json, zipfile
++from pathlib import Path
++from zoneinfo import ZoneInfo
++import at_alerts as a
++class TestAT(unittest.TestCase):
++ def test_closure(self):
++  self.assertEqual(a.closure_specs("Chiusa al traffico Via Test tra Via Uno e Via Due; deviazione."),[("Via Test","Via Uno","Via Due")])
++ def test_path(self):
++  edges=[(1,2,10,"Via Test",10),(2,3,10,"Via Test",10),(1,5,10,"Via Uno",11),(5,4,10,"Via Laterale",12),(4,3,10,"Via Due",13),(0,1,10,"Via Inizio",14),(3,6,10,"Via Fine",15)]
++  r=[0,1,2,3,6];b=a.resolve(("Via Test","Via Uno","Via Due"),edges,r)
++  self.assertEqual(b,{(1,2),(2,3)})
++  self.assertEqual(a.reroute(r,edges,b,set()),[0,1,5,4,3,6])
++  self.assertIsNone(a.reroute(r,edges,b,{5}))
++  self.assertIsNone(a.reroute(r,edges,b,{1}))
++ def test_website(self):
++  when=dt.datetime(2027,1,30,16,tzinfo=ZoneInfo("Europe/Rome"))
++  data={
++   "https://www.at-bus.it/it/linee-e-orari/viareggio-urbano-21":b'<a href="/it/viaggia/avvisi/test">test</a>',
++   "https://www.at-bus.it/it/viaggia/avvisi/test":b"<h1>Test</h1><p>Data d'inizio: 30/01/2027 / Data di fine: 30/01/2027</p>"
++  }
++  self.assertEqual(len(a.website_notices(next(iter(data)),when,lambda u:data[u])),1)
++ def test_feed(self):
++  from google.transit import gtfs_realtime_pb2 as g
++  f=g.FeedMessage();f.header.gtfs_realtime_version="2.0";e=f.entity.add(id="test")
++  e.alert.active_period.add(start=100,end=200);e.alert.informed_entity.add(route_id="7");e.alert.header_text.translation.add(text="Deviazione",language="it")
++  out,_=a.parse_feed(f.SerializeToString(),dt.datetime.fromtimestamp(150,dt.timezone.utc));self.assertEqual(out[0]['route_ids'],['7'])
++  out,_=a.parse_feed(f.SerializeToString(),dt.datetime.fromtimestamp(200,dt.timezone.utc));self.assertFalse(out)
++if __name__=='__main__':unittest.main()
+diff --git a/tools/historical/test_history_fetch.py b/tools/historical/test_history_fetch.py
+new file mode 100644
+--- /dev/null
++++ b/tools/historical/test_history_fetch.py
+@@ -0,0 +1,77 @@
++import datetime as dt
++import json
++import os
++from pathlib import Path
++import struct
++import tempfile
++import unittest
++from unittest.mock import patch
++import history_fetch as h
++
++def line(*points):
++    return struct.pack("<BII",1,2,len(points))+b"".join(struct.pack("<dd",*p) for p in points)
++
++class HistoryTest(unittest.TestCase):
++    def test_date(self):
++        self.assertEqual(h.timestamp(2007),"2007-12-31T23:59:59Z")
++        with self.assertRaises(ValueError): h.timestamp(2006)
++        with self.assertRaises(ValueError): h.timestamp(dt.date.today().year+1)
++        with self.assertRaises(ValueError): h.overpass([10,43,11,44],h.timestamp(2007))
++    def test_topology(self):
++        rows=[{"osm_type":"way","osm_id":i,"tags":[("highway","residential")]+tags,"geom":line(*pts)}
++              for i,tags,pts in [(1,[],[(10,43),(10.1,43)]),(2,[],[(10.1,43),(10.2,43)]),(3,[("bridge","yes")],[(10.1,43),(10.1,43.1)])]]
++        el=h.convert(rows)["elements"]
++        w=[x for x in el if x["type"]=="way"]
++        self.assertEqual(w[0]["nodes"][-1],w[1]["nodes"][0])
++        self.assertNotEqual(w[0]["nodes"][-1],w[2]["nodes"][0])
++    def test_parquet_request(self):
++        import pyarrow as pa
++        import pyarrow.parquet as pq
++        buf=pa.BufferOutputStream()
++        table=pa.table({"osm_type":["way"],"osm_id":[123],"tags":pa.array([[("highway","residential")]],type=pa.map_(pa.string(),pa.string())),
++                        "geom":[line((10,43),(10.1,43))]})
++        pq.write_table(table,buf)
++        with patch.dict(os.environ,{"OHSOME_API_KEY":"test"}),patch.object(h,"request",return_value=buf.getvalue().to_pybytes()) as req:
++            result=h.ohsome([10,43,10.2,43.2],h.timestamp(2007))
++            self.assertEqual(result["elements"][-1]["id"],123)
++            self.assertEqual(json.loads(req.call_args.args[1])["time"],h.timestamp(2007))
++            self.assertTrue(req.call_args.args[0].endswith("/extraction/features.parquet"))
++    def test_sectors_merge(self):
++        boxes=h.sectors([10,43,10.5,43.1])
++        self.assertEqual(len(boxes),3)
++        rows=[{"osm_type":"way","osm_id":7,"tags":[("highway","residential")],"geom":line((10,43),(10.1,43))}]
++        with patch.object(h,"ohsome_rows",return_value=rows) as f:
++            result=h.download_snapshot([10,43,10.5,43.1],h.timestamp(2007),"ohsome-v2")
++            self.assertEqual(f.call_count,3)
++            self.assertEqual(len([x for x in result["elements"] if x["type"]=="way"]),1)
++        with patch.object(h,"overpass",side_effect=[{"elements":[{"type":"node","id":7,"lat":43,"lon":10,"tags":{"name":"A"}}]}, {"elements":[{"type":"node","id":7,"lat":43,"lon":10}]},{"elements":[]}]):
++            result=h.download_snapshot([10,43,10.5,43.1],h.timestamp(2020),"overpass-history")
++            self.assertEqual(result["elements"][0]["tags"]["name"],"A")
++    def test_archive_year(self):
++        data={"archived_snapshots":{"closest":{"available":True,"timestamp":"20080101000000","url":"https://web.archive.org/example"}}}
++        with patch.object(h,"request",return_value=json.dumps(data).encode()):
++            self.assertFalse(h.archive("http://www.lazzi.it",h.timestamp(2007))["same_year"])
++    def test_empty_snapshot(self):
++        with tempfile.TemporaryDirectory() as td:
++            p=Path(td)/"request.json"; o=Path(td)/"snapshot.json"
++            p.write_text(json.dumps({"year":2007,"bbox":[10.2,43.8,10.3,43.9]}))
++            with patch("sys.argv",["history_fetch",str(p),str(o)]),patch.object(h,"ohsome",return_value={"elements":[]}),patch.object(h,"archive",return_value={"available":True,"same_year":True}) as archive:
++                with self.assertRaises(RuntimeError): h.main()
++            self.assertFalse(o.exists())
++            self.assertEqual(archive.call_count,2)
++            report=json.loads(o.with_suffix(".report.json").read_text())
++            self.assertEqual(report["geometry_status"],"unavailable")
++            self.assertEqual(report["regional_profile"]["operators"],["CLAP","Lazzi"])
++    def test_report(self):
++        with tempfile.TemporaryDirectory() as td:
++            p=Path(td)/"request.json"; o=Path(td)/"snapshot.json"
++            p.write_text(json.dumps({"year":2007,"bbox":[10.2,43.8,10.3,43.9]}))
++            with patch("sys.argv",["history_fetch",str(p),str(o)]),patch.object(h,"ohsome",return_value={"elements":[{"type":"way","tags":{"highway":"residential"}}]}),patch.object(h,"archive",return_value={"available":False}):
++                h.main()
++            report=json.loads(o.with_suffix(".report.json").read_text())
++            self.assertEqual(report["regional_profile"]["service_brand"],"VAIBUS")
++            self.assertEqual(report["roads"],1)
++            self.assertEqual(report["regional_profile"]["operators"],["CLAP","Lazzi"])
++            self.assertEqual(report["geometry_status"],"dated_snapshot")
++
++if __name__=="__main__": unittest.main()

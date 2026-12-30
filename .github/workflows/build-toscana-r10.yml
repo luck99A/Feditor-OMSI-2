@@ -1,0 +1,34 @@
+name: Feditor Toscana R10 Windows
+on:
+  push:
+    branches: [toscana-r10]
+    paths:
+      - 'feditor-toscana/**'
+      - '.github/workflows/build-toscana-r10.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: feditor-toscana-r10-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile v1.44 R10 and package
+        shell: pwsh
+        run: ./feditor-toscana/COMPILA_STORICO.ps1 -WorkDir "${{ runner.temp }}\feditor-r10"
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Feditor-Historical-1.44-R10-Windows-x64
+          path: feditor-toscana/dist-storico/Feditor-Historical-1.44-R10-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7

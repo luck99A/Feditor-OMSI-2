@@ -1,0 +1,291 @@
+FEDITOR HISTORICAL & AUTO AREA 1.44 R10 — SORGENTE, NON ESEGUIBILE
+Modifica indipendente AGPL-3.0 del tag v1.44 di FelixAyram. Vedi LICENSE e NOTICE.
+ 
+Nuova modalità: durante l'importazione della linea, nelle opzioni della mappa,
+selezionare "Area automatica / Automatic area". Selezionare uno o più percorsi
+completi (andata e ritorno se disponibili). La modalità include:
+- corridoio stradale 300–1000 m, intera linea, fermate e capolinea;
+- ricerca depositi autobus esplicitamente marcati come tali su OSM e aree
+  industriali, entro 500–6000 m dal percorso; CSV con nomi e coordinate;
+- tile intorno a ciascuna area e fascia di collegamento con il percorso;
+- strade di servizio mappate nelle aree selezionate, costruzioni industriali
+  da sagome OSM, senza scaricare geometria 3D di Google;
+- deposito operativo primario scelto automaticamente, solo se raggiungibile
+  da tutti i capolinea; in alternativa avviso, nessun deposito fittizio.
+  Tutti gli altri depositi sono inclusi come luoghi scenici, non come turni
+  operativi separati. Depositi privi di tag espliciti non possono essere
+  identificati: nessuna garanzia che siano presenti Marco Polo o altri siti.
+- anno 0 per dati attuali, anno 2007–corrente per snapshot storica. La linea
+  selezionata serve da riferimento geografico, non prova del suo itinerario
+  storico. Il percorso è ricalcolato sulle strade datate; non vengono presi
+  gli orari attuali. Le frequenze sono simulate. Edifici, rilievi e materiali
+  generici non sono una ricostruzione fotografica accurata.
+- ricerche regionali divise in settori, massimo 1800 tile per mappa auto,
+  massimo 80 settori per snapshot storico e limite di 1,5 milioni di oggetti
+  nelle estrazioni storiche divise. Non realizza l'intera Toscana in una sola
+  mappa e non divide automaticamente la mappa in progetti OMSI distinti.
+  Tratti molto lunghi richiedono suddividere le linee o ridurre la fascia.
+  Se un download o match fallisce, segnala il problema.
+- Modalità originale ancora disponibile; preview disattivata per area automatica
+  perché non rappresenterebbe tutti i siti. Aggiornamento automatico delle
+  mappe sperimentali non supportato.
+
+Per il 2007 in provincia di Lucca: contesto CLAP, Lazzi, C.LU.B., VAIBUS,
+quando documentato; non si inventano linee o arrivi storici.
+Richieste di ohsome v2 pre-2012 richiedono chiave utente. Wayback è consultato
+come fonte di contesto, non come ricostruzione stradale o fotogrammetrica.
+
+COMPILAZIONE: il kit contiene COMPILA_STORICO.bat/.ps1 e workflow GitHub
+Actions per Windows 2022. Questi sono inclusi per una futura build, non sono
+un eseguibile già compilato. Compilare richiede Git, Python, CMake, Rust,
+Visual Studio Build Tools e Internet. La sorgente originale viene clonata
+dal tag v1.44, si applica historical-v1.44-R8.patch, il programma è separato
+dal Feditor ufficiale. Nessuna installazione di OMSI viene modificata dal kit.
+Il launcher AVVIA_FEDITOR_STORICO.bat è per la build completata.
+
+VERIFICHE
+7 test Python (mock API, conversione, settori e deduplicazione) superati.
+Test C++ della selezione geometrica e classificazione dei siti superato.
+Patch verificata applicabile sul sorgente v1.44. NON compilato Feditor intero
+su Windows, NON eseguita la generazione reale Viareggio–Firenze in OMSI.
+Non garantisce di prevenire tutti i crash o saturazione memoria.
+Non integra ancora la ricostruzione fotogrammetrica reale in Feditor.
+
+CALENDARIO EVENTI E AUTOLINEE TOSCANE (R8)
+Le sei date ufficiali del Carnevale 2027 sono incluse nel calendario locale.
+Data e ora selezionate interrogano gli avvisi del feed regionale GTFS-RT
+https://regionetoscana.smartregion.toscana.it/mobility/artifacts/gtfs-rt/alerts
+e, per le linee riconosciute di Viareggio e Lucca, il sito AT.
+Solo avvisi con attribuzione certa alla linea prescelta e periodo attivo
+possono generare un'alternativa simulata. Una chiusura identificata in modo
+univoco esclude i segmenti interessati e cerca un tragitto sulla rete OSM.
+Avvisi ambigui o mancanti producono un report, non una deviazione inventata.
+Non è un navigatore reale né riproduce automaticamente ogni itinerario AT.
+La variante è generata per la data/ora scelta, non in tempo reale durante la guida.
+Consultazione effettuata il 30/12/2026: gli avvisi del Carnevale 2027 con
+deviazioni specifiche non sono stati trovati. Il report è feditor_at_alerts.json.
+ 
+SCENARI PRODUTTIVI VERSILIA
+Riconoscimento automatico di cantieri navali, vivai, serre, garden centre,
+oltre agli stabilimenti. Modelli procedurali originali: scafo con impalcature,
+serra semplificata con piante in vaso, motrice con scafo su rimorchio.
+Gli oggetti sono solo decorativi, senza collisioni e non riproducono con
+precisione gli edifici reali. La posa avviene solo nei siti mappati, con
+controlli di ingombro; se non c'è spazio si rinuncia alla posa.
+Per la linea 21, dove c'è spazio, il cantiere alterna il modello di
+imbarcazione in costruzione con quello di trasporto eccezionale il giorno
+7, 14, 21 o 28 di ciascun mese, tra le 23:00 e le 23:20 (orario simulato,
+sintetico, non calendario reale di trasporti). Il trasporto è statico su
+area produttiva: non è ancora AI mobile in strada, non blocca il bus.
+Test: 11 test Python superati; feed reale scaricato e decodificato;
+sorgenti patch verificati, mesh esportate e lette dal caricatore Feditor.
+Lo script di visibilità non è stato eseguito dentro OMSI 2.
+
+R5 — LOGISTICA, SEA, RIONI, STALLI BUS
+- Riconoscimento da tag OSM per autotrasporti, piazzali HGV, logistica,
+  magazzini, SEA Ambiente/Risorse, centri di raccolta, trasferimento rifiuti.
+  Niente dati attuali copiati su una mappa storica: si riconoscono i siti
+  soltanto nei dati cartografici della data scelta.
+- Camion, autocompattatore, spazzatrice, contenitori di raccolta, stand per
+  feste e marcatura stalli in O3D/SCO procedurali, generici e senza collisioni.
+  Posa di mezzi e stand soltanto quando il sito e l'ingombro sono compatibili.
+  La spazzatrice richiede un poligono di sito abbastanza ampio.
+  Non è una riproduzione esatta della flotta SEA e non simula raccolte in moto.
+- Se trova logistica o servizi ambientali, il traffico standard dà un peso
+  leggermente maggiore al camion MAN F90 originale di OMSI, se installato.
+  Se si importa una lista AI personalizzata si rispetta quella; nessuna
+  simulazione specifica di camion-rifiuti, orari o itinerari aziendali.
+- Calendario ufficiale 2027: più eventi nello stesso giorno, feste rionali
+  della Darsena, Bicchio, Marco Polo, Varignano, Centro, Terminetto/Migliarina,
+  Campo d'Aviazione, Croce Verde, Vecchia Viareggio e Torre del Lago.
+  È un'istantanea del 30/12/2026, non un calendario autoaggiornante.
+  Stand decorativo da data/ora di inizio su piazze nominate OSM quando spazio
+  e geometria lo permettono. Nessuna chiusura ricavata dal solo calendario.
+  Per deviazioni vale il feed ufficiale AT della R4.
+- Piazza d'Azeglio: fermata dedicata per linea / nome di fermata e direzione
+  quando c'è sufficiente tratto rettilineo sulla stessa strada del percorso.
+  Riferimenti stallo sintetici e separati, non numerazione ufficiale AT.
+  Con spazio insufficiente la fermata rimane condivisa; nessuna corsia o
+  spline fittizia. Stallo giallo di 18 metri nel margine della corsia esistente
+  sulle fermate con spazio, senza parcheggio/pista ciclabile in conflitto.
+  Non crea una nuova corsia fisica di accosto con raccordi; non altera la
+  geometria carrabile originale.
+- Verificati 11 test Python e i test C++ portabili; i nove oggetti O3D
+  del pack sono esportati e letti dal caricatore locale Feditor.
+  Il programma completo e i percorsi effettivi non sono stati provati su
+  Windows/OMSI 2.
+
+Fonti (consultate 30/12/2026):
+https://www.comune.viareggio.lu.it/home/amministrazione/fondazioni/Fondazione-4.html
+  SEA Ambiente, nata nel 2009, sede Vietta dei Comparini 186.
+https://searisorse.it/it/centri-di-raccolta
+  Comparini e Poggio alle Viti. I riferimenti sono informativi: non geocodificati
+  artificialmente se il sito è assente in OSM.
+https://viareggio.ilcarnevale.com/programma-eventi/
+https://carnevaldarsena.it/festa/programma/
+https://www.at-bus.it/it/linee-e-orari/viareggio-urbano-21
+https://www.at-bus.it/it/linee-e-orari/viareggio-urbano-25
+https://www.at-bus.it/it/linee-e-orari/viareggio-urbano-33
+
+R6 — SCENARI DI SERVIZIO E CENTRALE OPERATIVA SIMULATA
+- Nella modalità area automatica, opzione Scenari dinamici simulati / Centrale
+  operativa e numero di variante. La variante determina un calendario sintetico
+  ripetibile: cambiandola si ottiene una nuova programmazione. Il calendario
+  usa giorno del mese (1–28) e orario simulato, non l'orologio reale.
+- Riconoscimento di ospedali, distributori, supermercati, scuole, mercati
+  dai dati OSM già caricati per l'anno prescelto. Al massimo 3 per categoria.
+  Il sistema prepara scene coerenti (ambulanza, autobotte, consegna, autobus
+  scolastico, stand mercato) solo dove esiste spazio senza interferire con
+  la rete stradale, edifici o acqua. Le date dei mercati sono inventate
+  per il gioco: non rappresentano orari o eventi reali.
+- La linea selezionata ottiene anche manutenzione, spazzamento, assistenza
+  stradale e bus sostitutivo. Il centro tenta di posare i mezzi a bordo
+  strada fuori dalla carreggiata. Cambio turno nel deposito, se mappato,
+  e messaggi simulati di ritardo, corsa extra e rientro. Se non si trova
+  spazio, resta soltanto il messaggio. Nessuna chiusura o corsa modificata.
+- Gli SCO contengono uno script di visibilità per giorno/ora OMSI. Le scene
+  sono statiche, non veicoli AI con movimento, non creano traffico fermo e
+  non simulano guasti reali all'autobus. Per la stagione estiva (data
+  generazione giugno–agosto) la curva standard traffico diurno aumenta
+  del 12%, senza alterare la lista mezzi.
+- Nella cartella della mappa vengono scritti feditor_cou.html (pagina offline
+  autonoma, controlli per data/ora/linea), feditor_cou_simulato.csv, separati
+  dai report di AT e dagli eventi ufficiali. Il display AVM Leonardo non è
+  ancora collegato direttamente: il registro è predisposto per futuro
+  collegamento. Non legge in automatico l'ora di OMSI.
+- Non sono ancora implementati nuovi passaggi a livello dinamici, eventi
+  AI mobili, stop ai bus AI, corse aggiuntive effettive, luminarie stagionali
+  o gestione realistica dei guasti. Resta il codice ferroviario originale.
+- Verificati: 11 test Python, test C++ portabili (area, calendario, stalli,
+  servizio), 14 modelli O3D letti dal caricatore Feditor. Demo HTML generata
+  dal codice stesso. Script di visibilità e Feditor completo non eseguiti
+  in OMSI 2/Windows; non si tratta di un EXE già compilato.
+
+R7 — TURNI MACCHINA, AUTISTI VIRTUALI E ANNUNCI
+Dopo il salvataggio riuscito degli orari TTData in modalità area automatica:
+- feditor_turni_macchina.csv: corse esattamente riprese dai turni OMSI
+  generati, identificativi macchina, deposito, profilo, partenza/arrivo,
+  maschera giorni, corse vuote e provenienza GTFS adattato/orario simulato.
+- feditor_turni_autista.csv: turni virtuali, separati quando c'è almeno
+  un intervallo di 5 minuti nello stesso punto fermata e si supera un
+  obiettivo di gioco di 240 minuti di guida o 360 minuti di presenza.
+  Non è un sistema di pianificazione del lavoro reale, non certifica
+  riposi, non risolve conflitti e non modifica il turno OMSI originale.
+- feditor_avm_percorsi.csv: sequenza di fermate e ID per corsa/profilo,
+  orari intermedi se presenti. Predisposizione alla futura integrazione AVM.
+- feditor_annunci.csv: testo e riferimento WAV per canale ESTERNO/INTERNO.
+  Annuncio esterno indica linea e destinazione, quello interno aggiunge
+  il messaggio per i viaggiatori. Variante DEVIATA solo per direzione
+  della corsa effettivamente modificata dalla simulazione AT, non per
+  semplici avvisi incompleti. Il testo non dichiara fermate soppresse
+  se non note. La generazione non è un aggiornamento live dentro OMSI.
+- feditor_turni.html: filtro per linea, giorno e turno; pulsanti Ascolta
+  usano la sintesi vocale del browser e richiedono la disponibilità
+  della voce sul dispositivo.
+- Il generatore tenta automaticamente la creazione dei WAV italiani
+  PCM mono 22050 Hz 16 bit tramite System.Speech/SAPI in Windows, nella
+  cartella Annunci_Feditor. Serve una voce italiana SAPI installata.
+  Se Windows impedisce l'esecuzione di PowerShell o non ha la voce, il
+  catalogo testuale resta disponibile. La procedura è limitata a 180
+  secondi per non bloccare indefinitamente la generazione della mappa.
+  Un bus OMSI richiede ancora l'integrazione dei trigger/sorgenti audio
+  interni ed esterni; non è una modifica universale di tutti gli autobus.
+- La demo dei turni e annunci 31 Piazza D'Azeglio è fittizia, non prova
+  una deviazione reale in atto. Test portabili C++ e Python superati.
+  Non sono stati verificati SAPI, i WAV generati su Windows o OMSI stesso.
+  Questa revisione non include ulteriori oggetti 3D, corse bis reali,
+  cambi di flotta storici o altri scenari di traffico oltre alla R6.
+
+R8 — HOF, IBIS, VOCI E ANNUNCI FERMATA
+- Il file HOF originale generato da Feditor resta disponibile. È inoltre
+  generato un HOF per nome deposito chiesto da ailists.cfg, nella cartella
+  Feditor_HOF. Nei nuovi AI standard il nome HOF è unico per mappa ed è
+  riportato in ailists.cfg. La copia nei soli bus configurati e installati
+  è automatica se non vi sono conflitti; non sostituisce HOF fatti da altri.
+  Si lascia invariata la lista AI importata da un'altra mappa, senza
+  installazione automatica in quei bus.
+- feditor_ibis.csv: codici di linea a tre cifre, percorso a due cifre,
+  terminus e sequenza fermate tratti dallo stesso HOF. Numeri sintetici
+  assegnati dal generatore, non codici operativi ufficiali AT. Se si
+  esauriscono le combinazioni IBIS disponibili, non si creano duplicati.
+- WAV per tutte le fermate passeggeri distinte: prossima fermata,
+  annuncio di arrivo, versione inglese se voce disponibile. Annuncio
+  "Prossima partenza alle ore..." per ogni orario di partenza generato.
+  Restano gli annunci interni/esterni e le deviazioni R7.
+- Preferenza Loquendo Paola: il programma seleziona una voce SAPI italiana
+  con Paola nel nome, se legalmente installata e visibile a Windows.
+  Se non disponibile usa una voce italiana presente e lo dichiara nel
+  report. Nessuna voce proprietaria scaricata o inclusa. Eventuali voci
+  Loquendo solo 32 bit potrebbero non essere visibili a questo processo.
+- Cartella Annunci_Feditor contiene WAV PCM numerati e catalogo CSV.
+  Per i bus compatibili con le convenzioni HOF, i WAV "prossima fermata"
+  vengono copiati anche in Vehicles/Announcements/Feditor_<id>/ con
+  il nome esatto della fermata. Non si alterano file estranei. Se un nome
+  è vietato da Windows, resta il WAV numerato e l'avviso nel report.
+  I clip già generati sono riutilizzati tramite firma del testo/voce/volume.
+  Il processo ha limite di dieci minuti: sulle mappe molto grandi può
+  terminare con alcuni annunci non generati, che restano nel catalogo.
+- ibis_pack.hpp contiene una macchina a stati per l'adattatore del bus:
+  distanza lungo il tragitto <=150 m, >15 m e velocità >1 km/h: prossima
+  fermata; distanza <=15 m, velocità <=2 km/h e porte aperte: arrivo.
+  Al capolinea, se esiste orario successivo: prossima partenza. Ogni
+  evento è emesso una sola volta per fermata/corsa. La distanza e lo stato
+  porte devono arrivare da uno script/telemetria del bus: non è ancora
+  collegato al gioco. L'anteprima HTML simula questi dati.
+- Non sono stati verificati SAPI o i WAV sul PC Windows, né l'integrazione
+  HOF/IBIS nei diversi autobus reali OMSI 2, né l'AVM Leonardo.
+  Non è un EXE Windows compilato. Test Python e C++ portabili verificati.
+  Non sono stati aggiunti flussi passeggeri dinamici o altre attività R8
+  non descritte qui.
+
+R9 — Lucca Piazzale Verdi
+- Schema di 18 terminal dalla prima fotografia, con differenziazione E2
+  secondo destinazione ed eccezione E1 Viareggio A11 08:00 dal terminal 11.
+  Gli stalli 17 e le varianti non chiaramente identificabili sono da
+  verificare con dati effettivi. Le foto non forniscono coordinate metriche.
+- Seconda foto: tabellone 07/12/2026–10/06/2027 e avviso E3 non più
+  all'aeroporto. Questi sono riferimenti, non un nuovo orario ufficiale
+  trascritto né una modifica automatica del percorso E3. Le righe del
+  tabellone sono generate dai turni (GTFS adattato oppure simulazione).
+- feditor_piazzale_verdi.html/.csv: partenze, giorni, orari, destinazioni,
+  fermate intermedie, stallo da foto e stallo fisico se riconosciuto.
+  La foto non impone stalli alle mappe storiche o date fuori periodo.
+- Il generatore usa solo platform OSM con ref/local_ref e nome compatibile
+  quando raggiungibili dal percorso. In caso contrario conserva la fermata
+  originale e segnala la mancata verifica. L'eccezione delle 08:00 viene
+  segnalata nel tabellone, non crea ancora un tracciato alternativo.
+- Cartelli 3D originali O3D/SCO numerati 1–18, blu/verde, misure indicative.
+  Inseriti soltanto sulle fermate con numero riconosciuto e spazio sufficiente.
+- Annuncio di partenza dal terminal solo se lo stallo atteso coincide con
+  quello fisico; il WAV richiede una voce SAPI e l'attivazione in gioco
+  un adattatore del bus, come R8.
+- Test portabili per logica, export 3D e turni passati. Nessun EXE Windows
+  compilato in questo ambiente Linux; nessuna prova effettiva in OMSI.
+  Il workflow GitHub Actions Windows e lo script di build sono inclusi,
+  ma non sono stati eseguiti su un runner Windows.
+
+R10 — Lucca / Versilia 2007: CLAP e Lazzi
+- Per il profilo 2007 nell'area geografica 43.65–44.1 N, 10.1–10.7 E
+  la simulazione abilita solo CLAP e Lazzi. In origine il consorzio
+  VAIBUS comprendeva anche C.LU.B.; l'esclusione è una preferenza del
+  committente, non una ricostruzione esaustiva delle aziende dell'epoca.
+- Area automatica: selezione azienda Automatico / CLAP / Lazzi.
+  In automatico si usa l'etichetta compatibile se presente, altrimenti
+  una regola geografica simulata (non assegnazione storica certificata).
+  Ogni riferimento geografico viene rimappato a un identificativo
+  sintetico C001/L001 ecc.; andata e ritorno condividono la linea.
+  Il riferimento moderno resta solo in un report, non è un numero
+  storico. I gruppi AI sono distinti per azienda e modello bus.
+  Il modello di autobus resta quello configurato, senza garantire
+  livrea o veicolo storico. Gli stalli moderni e avvisi AT sono disattivati.
+- feditor_operatori_2007.csv descrive le assegnazioni di simulazione.
+  La mappa solo strade non inventa un servizio bus.
+- Wayback cerca le catture dei riferimenti Lazzi e CLAP disponibili
+  e l'eventuale URL indicato dall'utente, anche se ohsome non restituisce
+  strade. Le catture fuori anno sono marcate come tale. Se mancano
+  strade datate, scrive il report nella cache e non crea una mappa
+  con dati moderni. Wayback non è un database di geometrie OSM.
+- I sei test Python selezionati (senza dipendenza pyarrow) e il test
+  C++ del profilo sono passati, anche dopo applicazione della patch
+  ai file originali v1.44 modificati. Non è stato eseguito il test
+  PyArrow, né una compilazione Windows/OMSI. L'EXE resta da compilare.
