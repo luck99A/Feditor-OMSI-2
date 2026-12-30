@@ -1119,6 +1119,50 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         block(m, P(4.8, 4.2, 0.65), d, 1.0, 1.1, at.z + 2.7, kBlue);
         block(m, P(-9.6, 10, 0.35), d, 2.05, 0.88, at.z + 1.02, kSteel);
         block(m, P(-9.6, 9.85, 1.02), d, 1.05, 0.8, at.z + 1.52, kGlass);
+    } else if (k.kind == "porto") { // Darsena: quay, fishing boats, nets, crates, lighthouse, fish market
+        quad(m, P(-18, -22, 0.05), P(6, -22, 0.05), P(6, 22, 0.05), P(-18, 22, 0.05), kBlue); // harbour water
+        quad(m, P(-18, -22, 0.09), P(6, -22, 0.09), P(6, 22, 0.09), P(-18, 22, 0.09), kGlass);
+        block(m, P(9, 0, 0.1), d, 44, 3.2, at.z + 1.0, kConcrete); // quay
+        for (int i = 0; i < 9; ++i) round(m, P(6.4, -20 + i * 5.0, 1.0), 0.28, 0.28, at.z + 1.75, 8, kDark); // bollards
+        const auto peschereccio = [&](double x, double y, Paint paint) {
+            block(m, P(x, y, 0.15), d, 9.5, 1.7, at.z + 1.9, paint); // hull
+            block(m, P(x, y + 5.4, 0.5), d, 1.7, 1.15, at.z + 2.0, paint); // bow
+            block(m, P(x, y, 1.9), d, 8.6, 1.55, at.z + 2.15, kWhite);
+            block(m, P(x, y + 1.8, 2.15), d, 2.2, 1.25, at.z + 4.3, kWhite); // wheelhouse
+            block(m, P(x, y + 1.8, 3.45), d, 2.0, 1.27, at.z + 4.05, kGlass);
+            bar(m, P(x, y - 1.2, 2.1), P(x, y - 1.2, 8.6), 0.1, kWood); // mast
+            bar(m, P(x, y - 1.2, 8.4), P(x, y + 4.8, 2.2), 0.035, kDark);
+            bar(m, P(x, y - 1.2, 8.4), P(x, y - 4.9, 2.2), 0.035, kDark);
+            for (const int s : {-1, 1}) bar(m, P(x, y - 1.2, 6.8), P(x + s * 3.4, y - 2.6, 3.4), 0.07, kSteel); // outriggers
+            round(m, P(x, y - 3.6, 2.15), 1.05, 1.05, at.z + 3.1, 12, kGreen); // net drum
+            for (int i = 0; i < 5; ++i) round(m, P(x - 1.85, y - 4 + i * 2.0, 1.15), 0.34, 0.34, at.z + 1.85, 8, kBlack); // tyre fenders
+            for (const int s : {-1, 1}) block(m, P(x + s * 0.7, y + 1.8, 4.35), d, 0.32, 0.3, at.z + 4.7, kOrange);
+        };
+        peschereccio(1.5, -13, kBlue), peschereccio(1.5, 0, kRed), peschereccio(1.5, 13, kGreen), peschereccio(-9, -6, kWhite), peschereccio(-9, 9, kBlue);
+        for (int i = 0; i < 12; ++i) { // fish crates stacked on the quay
+            const double x = 8.6 + (i % 3) * 1.15, y = -15 + (i / 3) * 7.5;
+            block(m, P(x, y, 1.0), d, 0.75, 0.5, at.z + 1.42, i % 2 ? kBlue : kWhite);
+            block(m, P(x, y, 1.42), d, 0.75, 0.5, at.z + 1.84, i % 2 ? kWhite : kBlue);
+        }
+        for (int i = 0; i < 6; ++i) { // nets drying on frames, fishermen mending them
+            const double y = -16 + i * 6.4;
+            for (const int s : {-1, 1}) bar(m, P(11.8, y + s * 1.8, 1.0), P(11.8, y + s * 1.8, 3.3), 0.06, kWood);
+            quad(m, P(11.8, y - 1.8, 3.25), P(11.8, y + 1.8, 3.25), P(11.8, y + 1.8, 1.25), P(11.8, y - 1.8, 1.25), kGreen);
+            block(m, P(12.7, y, 1.0), d, 0.22, 0.22, at.z + 2.34, kYellow);
+            round(m, P(12.7, y, 2.38), 0.17, 0.17, at.z + 2.72, 8, kSand);
+        }
+        block(m, P(13.5, 17, 1.0), d, 6.5, 3.0, at.z + 4.6, kWhite); // fish market hall
+        block(m, P(13.5, 17, 4.6), d, 7.0, 3.5, at.z + 5.5, kBlue);
+        block(m, P(10.4, 17, 1.6), d, 5.6, 0.12, at.z + 3.9, kDark);
+        round(m, P(-15.5, 19, 0), 1.5, 1.05, at.z + 11.5, 14, kWhite); // lighthouse
+        for (int i = 0; i < 3; ++i) round(m, P(-15.5, 19, 2.2 + i * 3.4), 1.42 - i * 0.13, 1.42 - i * 0.13, at.z + 3.9 + i * 3.4, 14, kRed);
+        round(m, P(-15.5, 19, 11.5), 0.85, 0.85, at.z + 12.7, 12, kGlass);
+        round(m, P(-15.5, 19, 12.7), 1.0, 0.08, at.z + 13.8, 12, kRed);
+        for (int i = 0; i < 8; ++i) { // gulls over the harbour
+            const double x = -12 + i * 2.6, y = -14 + (i * 37 % 26), z = 9.5 + (i % 3);
+            bar(m, P(x - 0.85, y, z), P(x, y, z + 0.3), 0.045, kWhite);
+            bar(m, P(x, y, z + 0.3), P(x + 0.85, y, z), 0.045, kWhite);
+        }
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
