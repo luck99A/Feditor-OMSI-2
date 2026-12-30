@@ -19,7 +19,7 @@ double Gen::yard_of(int edge, bool left, int city) const {
 
 // Asks for the outlines and the heights while the streets are worked out.
 void Gen::fetch_houses() {
-    if (!opt.buildings || cross_only || asked.f.valid()) return;
+    if (!opt.buildings || opt.own_buildings || cross_only || asked.f.valid()) return; // (own buildings: nothing of Google's is asked for)
     std::vector<Box> boxes;
     std::set<TileKey> on;
     for (const auto& k : tiles) on.insert(k);
@@ -610,7 +610,7 @@ void Gen::real_houses() {
         }
     }
     if (job.cancelled()) return;
-    if (!a.ok) {
+    if (!a.ok && !opt.own_buildings) {
         log::info("routegen: no outlines of Overture: " + a.why);
         job.note(tr_lit("Sin los contornos de Overture: los edificios que OpenStreetMap no tiene se arman por la foto"));
     }

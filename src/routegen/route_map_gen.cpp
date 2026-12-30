@@ -4,6 +4,8 @@
 #include "omsi/editor_map_workspace.hpp"
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/fs_cow.hpp"
+#include "omsi/city_events.hpp"
+#include "omsi/historical_operators.hpp"
 #include "omsi/http_client.hpp"
 #include "omsi/junction_gen.hpp"
 #include "omsi/logger.hpp"
@@ -51,6 +53,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <deque>
@@ -491,7 +494,43 @@ struct Gen {
     std::atomic<long long> t_cross{0}, t_house{0}, t_green{0}, t_write{0}; // ms, all threads together
     static constexpr std::int32_t id_ceiling = 5000000; // the editor numbers its own objects from here on meanwhile
 
-    Gen(const Options& o, Job& j) : opt(o), job(j) { sane_photo(); }
+    Gen(const Options& o, Job& j) : opt(o), job(j) {
+        sane_photo();
+        if (opt.own_buildings) opt.fill_houses = true; // (the gaps are filled with houses made here)
+        if (opt.auto_area) { // the whole area the line runs through, not only its own streets
+            opt.only_route = false;
+            opt.corridor_m = (std::max)(opt.corridor_m, 600.f);
+            opt.buildings = opt.fill_houses = opt.trees = opt.lamps = opt.signals = opt.parked = true;
+            opt.nearby_lines = true;
+            opt.decor = (std::max)(opt.decor, 1);
+            opt.edits.depot.clear(); // the depot is chosen by itself: the real one nearest the line's ends
+            job.note(tr_lit("Automático: se construye toda el área de la línea, con las líneas cercanas y todos los depósitos que haya."));
+        }
+        apply_historical_year();
+        if (!opt.event_date.empty()) // the city event of that day, if the line runs where one closes streets
+            for (const auto& l : opt.lines)
+                if (const CityEvent ev = city_event_for(opt.event_date, l.place + " " + l.name); ev.any()) {
+                    job.note(ev.name + ": " + ev.closed + ". Desvío: " + ev.detour + ".");
+                    break;
+                }
+    }
+    std::string hist_op, hist_depot; // the company of opt.year, and its depot group ("" = today's)
+    void apply_historical_year() {
+        if (opt.year < 1900 || opt.year > 2100) opt.year = 0;
+        if (!opt.year) return;
+        for (auto& l : opt.lines) {
+            const std::string was = historical_operator(opt.year, l.op, l.network, l.place, l.cc);
+            if (was.empty()) continue;
+            if (hist_op.empty()) {
+                hist_op = was;
+                hist_depot = historical_depot_name(opt.year, l.op, l.network, l.place, l.cc);
+            }
+            l.op = was, l.network = was;
+        }
+        if (!hist_op.empty())
+            job.note(std::string(tr_lit("Año ")) + std::to_string(opt.year) + ": " + hist_op +
+                     tr_lit(" (recorridos y horarios son los de hoy: los de entonces no están en ningún archivo)"));
+    }
     ~Gen();
     void sane_photo() { // a server that still answers, and no more pixels than it has
         opt.satellite = map::aerial_or_default(opt.satellite);

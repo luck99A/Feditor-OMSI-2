@@ -101,7 +101,7 @@ void fire_radii(const MapEditorImGuiArgs& args, int tiles, float visual_m) {
     EditorSidePanelState ev{};
     ev.apply_editor_options = true;
     ev.options_tile_radius = tiles;
-    ev.options_visual_radius_m = visual_m;
+    ev.options_visual_radius_m = static_cast<int>(visual_m);
     ev.options_union_pct = ui->union_ball_screen_pct;
     ev.options_grad_pct = ui->grad_circle_screen_pct;
     ev.options_vsync = ui->vsync;

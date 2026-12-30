@@ -363,7 +363,6 @@ std::vector<SplineMesh> build_spline_meshes(const map::SplineInst& sp, const Spl
         // Unit84 CreateVerticesAndIndices: if ((local_11 ^ 1) == mirror) { tri A } else { tri B }.
         // TSplineSegment.Generate always passes local_11=0 → flip only when mirror.
         // Profile X order sets strip vertex order; do NOT XOR profile_rev (double-flips decr-X faces).
-        const bool profile_rev = profile.front().x > profile.back().x;
         const bool flip_winding = sp.mirror;
         const int n_pt = static_cast<int>(profile.size());
         mesh.vertices.reserve(static_cast<std::size_t>((segs + 1) * n_pt));

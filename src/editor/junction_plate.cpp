@@ -89,7 +89,7 @@ std::vector<std::vector<P>> outlines(const Grid& g) {
     for (int y = 0; y + 1 < H; ++y)
         for (int x = 0; x + 1 < W; ++x) {
             const bool a = g.d[g.k(x, y)] < 0.f, b = g.d[g.k(x + 1, y)] < 0.f, c = g.d[g.k(x + 1, y + 1)] < 0.f, d = g.d[g.k(x, y + 1)] < 0.f;
-            const int m = a | b << 1 | c << 2 | d << 3;
+            const int m = (a ? 1 : 0) | (b ? 2 : 0) | (c ? 4 : 0) | (d ? 8 : 0);
             if (m == 0 || m == 15) continue;
             const std::size_t S = g.k(x, y) * 2, E = g.k(x + 1, y) * 2 + 1, N = g.k(x, y + 1) * 2, Q = g.k(x, y) * 2 + 1; // south, east, north, west
             const auto go = [&](std::size_t from, std::size_t to) { next[from] = to; };

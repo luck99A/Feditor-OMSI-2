@@ -72,6 +72,8 @@ int Gen::kind_of(const Tags& t, Use& use) {
     if (l == "grass" || l == "flowerbed" || l == "recreation_ground" || l == "village_green" || n == "scrub" || n == "grassland" || n == "heath") return 2;
     if (l == "farmland" || l == "meadow") return 3;
     if (am == "parking") return use = Use::parking, 5;
+    // an industrial estate, a shopping centre, a yard: paved ground, its real sheds on it, no invented houses
+    if (l == "industrial" || l == "commercial" || l == "retail" || l == "construction" || l == "quarry" || l == "depot") return use = Use::parking, 5;
     if (am == "school" || e == "schoolyard") return use = Use::school, 6;
     return -1;
 }

@@ -161,7 +161,7 @@ bool grow(const CpuRgbaImage& img, std::vector<omsi::o3d::Vertex>& vs, std::vect
         // (the piece of bark over and over, every other one upside down, so that it meets itself)
         const float piece = (std::max)(bark.v1 - bark.v0, 0.02f);
         const int pieces = (std::clamp)(static_cast<int>(std::ceil(zt / piece)), 1, 24), rings = (std::max)(pieces + 1, 6);
-        const float half = (bark.u1 - bark.u0) * 0.5f, uc = (bark.u0 + bark.u1) * 0.5f;
+        const float half_u = (bark.u1 - bark.u0) * 0.5f, uc = (bark.u0 + bark.u1) * 0.5f;
         const auto first = static_cast<std::uint32_t>(vs.size());
         for (int k = 0; k < rings; ++k) {
             const float t = static_cast<float>(k) / static_cast<float>(rings - 1), z = zt * t;
@@ -170,7 +170,7 @@ bool grow(const CpuRgbaImage& img, std::vector<omsi::o3d::Vertex>& vs, std::vect
             const float pv = 1.f - (bark.v0 + (bark.v1 - bark.v0) * along);
             for (int q = 0; q <= kSides; ++q) {
                 const float a = 6.2831853f * static_cast<float>(q) / kSides;
-                vert({um - 0.5f + r * std::cos(a), r * std::sin(a), z}, {std::cos(a), std::sin(a), 0.f}, uc + half * std::cos(a), pv);
+                vert({um - 0.5f + r * std::cos(a), r * std::sin(a), z}, {std::cos(a), std::sin(a), 0.f}, uc + half_u * std::cos(a), pv);
             }
         }
         for (std::uint32_t k = 0; k + 1 < static_cast<std::uint32_t>(rings); ++k)

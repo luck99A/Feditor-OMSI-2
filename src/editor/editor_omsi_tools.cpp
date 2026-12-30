@@ -68,7 +68,6 @@ bool write_bmp24_topdown(const std::filesystem::path& path, const int w, const i
 std::vector<std::uint8_t> bake_lightmap_bgr_from_heights(const std::vector<float>& heights,
                                                           float size_meters,
                                                           const std::vector<LightmapPoint>& lights) {
-    constexpr int kLm = 256;
     constexpr int dim = 61;
     std::vector<std::uint8_t> out(static_cast<std::size_t>(kLm * kLm * 3), 0);
     if (heights.size() < static_cast<std::size_t>(dim * dim)) return out;

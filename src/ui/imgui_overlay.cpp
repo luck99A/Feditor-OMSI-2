@@ -718,9 +718,8 @@ void apply_editor_theme() {
     c[ImGuiCol_ResizeGripActive] = theme::rgb(theme::accent);
     c[ImGuiCol_Tab] = theme::rgb(theme::mantle);
     c[ImGuiCol_TabHovered] = theme::rgb(theme::accent, 0.45f);
-    c[ImGuiCol_TabActive] = theme::rgb(theme::surface);
-    c[ImGuiCol_TabUnfocused] = theme::rgb(theme::crust);
-    c[ImGuiCol_TabUnfocusedActive] = theme::rgb(theme::mantle);
+    // ImGui 1.9x renamed TabActive/TabUnfocused/TabUnfocusedActive to
+    // TabSelected/TabDimmed/TabDimmedSelected (set below with the other 1.9x colours).
     c[ImGuiCol_PlotLines] = theme::rgb(theme::info);
     c[ImGuiCol_PlotLinesHovered] = theme::rgb(theme::accent_hi);
     c[ImGuiCol_PlotHistogram] = theme::rgb(theme::accent);

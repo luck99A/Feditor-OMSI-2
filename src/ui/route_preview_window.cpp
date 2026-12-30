@@ -1,6 +1,7 @@
 // What a bus line's map will have, before it is generated: the lines, the streets round them (only the ones that will be
 // made in colour), the tiles and the aerial photo. Streets, lanes, bike lanes, tiles, houses, AI lines and buses are
 // chosen here (omsi::routegen::RouteEdits); nothing is written until "Generar mapa".
+#include "omsi/city_events.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/route_map_gen.hpp"
 #include "routegen/osm_data.hpp"
@@ -1401,7 +1402,13 @@ void draw_left() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Las calles que tienen ciclovía en OpenStreetMap salen con ella."));
 
     ImGui::SeparatorText(tr_lit("Qué se genera"));
+    ImGui::Checkbox(tr_lit("Automático: toda el área de la línea, con todos los depósitos"), &s.opt.auto_area);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr_lit("Según la línea elegida se construye sola toda el área por la que pasa: calles hasta 600 m, edificios, árboles, faroles, semáforos, las líneas cercanas como tránsito y todos los depósitos de la zona, cada uno con su parada y su grupo en la lista de buses. Tarda más y el mapa pesa más; sin marcar, manda lo de abajo."));
     ImGui::Checkbox(tr_lit("Edificios"), &s.opt.buildings);
+    ImGui::Checkbox(tr_lit("Edificios 3D propios (sin Google)"), &s.opt.own_buildings);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr_lit("Los edificios 3D los arma Feditor: los contornos de OpenStreetMap y casas hechas acá donde faltan. No se bajan los contornos ni las alturas de Google/Overture. Donde OpenStreetMap tiene poco dibujado, la ciudad sale más inventada."));
     ImGui::Checkbox(tr_lit("Completar casas donde faltan"), &s.opt.fill_houses);
     ImGui::Checkbox(tr_lit("Árboles"), &s.opt.trees);
     ImGui::Checkbox(tr_lit("Faroles"), &s.opt.lamps);
@@ -1418,6 +1425,26 @@ void draw_left() {
     (void)route_bus_combo("##bus_all", s.opt.bus);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("El bus de todas las líneas que no tengan uno propio"));
     draw_ai_source(s.opt.omsi_root, s.opt.ai_map, s.opt.ai_depot);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr_lit("Año de la empresa"));
+    ImGui::SameLine(150.f);
+    ImGui::SetNextItemWidth(110.f);
+    ImGui::InputInt("##year", &s.opt.year, 0, 0);
+    if (s.opt.year < 0) s.opt.year = 0;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr_lit("0 = la empresa de hoy. Con un año, las líneas y el depósito salen con la empresa de entonces donde se sabe: en la Versilia y Lucca, 2007 es CLAP/Lazzi (Vaibus), 2015 CTT Nord. Recorridos y horarios quedan los de hoy, porque los de entonces no están en ningún archivo."));
+    ImGui::TextUnformatted(tr_lit("Fecha del evento ciudadano"));
+    static char event_buf[16] = "";
+    if (!event_buf[0] && !s.opt.event_date.empty()) std::snprintf(event_buf, sizeof(event_buf), "%s", s.opt.event_date.c_str());
+    ImGui::SetNextItemWidth(120);
+    if (ImGui::InputTextWithHint("##eventdate", "30/01/2027", event_buf, sizeof(event_buf))) s.opt.event_date = event_buf;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr_lit("Escribí una fecha (30/01/2027) y te dice el evento ciudadano de ese día y por dónde desviar: el Carnaval de Viareggio con los Viali a Mare cerrados, el Palio de Siena, la Luminara de Pisa, Lucca Comics, San Giovanni en Florencia."));
+    for (const auto& l : s.opt.lines)
+        if (const auto ev = routegen::city_event_for(s.opt.event_date, l.place + " " + l.name); ev.any()) {
+            ImGui::TextWrapped("%s: %s. Desvío: %s.", ev.name.c_str(), ev.closed.c_str(), ev.detour.c_str());
+            break;
+        }
     ImGui::Checkbox(tr_lit("Horarios reales (GTFS)"), &s.opt.real_times);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Cada línea sale a la hora que publica su empresa, con días hábiles, sábados y domingos. Las que no los tienen usan la frecuencia de abajo."));
     ImGui::SetNextItemWidth(-1.f);

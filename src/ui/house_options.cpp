@@ -23,6 +23,8 @@ bool draw_house_options(routegen::Options& opt) {
     using i18n::tr_lit;
     bool changed = false;
     ImGui::BeginDisabled(!opt.buildings);
+    changed |= ImGui::Checkbox(tr_lit("Edificios 3D propios (sin Google)"), &opt.own_buildings);
+    hint(tr_lit("Los edificios 3D los arma Feditor: los contornos de OpenStreetMap y casas hechas acá donde faltan. No se bajan los contornos ni las alturas de Google/Overture. Donde OpenStreetMap tiene poco dibujado, la ciudad sale más inventada."));
     changed |= ImGui::Checkbox(tr_lit("Casas optimizadas"), &opt.slim_houses);
     hint(tr_lit("Sólo hace las paredes que se ven desde las calles del mapa: menos vértices y más fps. Si después editás el mapa y "
                 "agregás calles atrás, esas casas no tienen pared de ese lado."));

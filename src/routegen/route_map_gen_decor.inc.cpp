@@ -22,7 +22,7 @@ void Gen::fetch_decor() {
     for (const auto& [c, b] : parts) boxes.push_back(b);
     const double ring = (far_rings() + 0.5) * fr.tile_span();
     const fs::path cache = opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir;
-    const bool houses = opt.buildings, whole = !adding;
+    const bool houses = opt.buildings && !opt.own_buildings, whole = !adding;
     far_ = std::async(std::launch::async, [boxes, ring, cache, houses, whole, stop = far_stop, &job = job] {
         const auto t0 = std::chrono::steady_clock::now();
         auto f = std::make_unique<Far>();
@@ -440,9 +440,212 @@ void Gen::plan_decor() {
         else add(south && q % 3 ? "dome" : "spire", h, side, 0, p, b.d, !south && q % 3 == 0 ? decor::kBrick : -1);
         for (; first < marks.size(); ++first) marks[first].area = static_cast<int>(i);
     }
+    for (const auto& a : areas) { // the shipyards: a yacht under construction, and one on its trailer for the night run
+        if (!a.tags) continue;
+        std::string name = tag(*a.tags, "name") + " " + tag(*a.tags, "operator") + " " + tag(*a.tags, "industrial");
+        for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool yard = tag(*a.tags, "industrial") == "shipyard" || name.find("cantier") != std::string::npos || name.find("naval") != std::string::npos ||
+                          name.find("benetti") != std::string::npos || name.find("azimut") != std::string::npos || name.find("shipyard") != std::string::npos ||
+                          name.find("perini") != std::string::npos || name.find("codecasa") != std::string::npos;
+        if (!yard) continue;
+        const Turned b = box_of(a.p);
+        const double k = scale_at(tile_at(b.c)), l = (std::clamp)(b.l * k * 0.7, 28.0, 85.0);
+        add("ship", l * 0.32, l, 0, b.c, b.d);
+        const V2d beside = b.c + right_of(b.d) * ((b.w / 2 + 9) / k);
+        if (tile_order.count(tile_at(beside))) add("boatload", 9, 26, 0, beside, b.d);
+        log::info("routegen: shipyard " + tag(*a.tags, "name") + ", a ship of " + std::to_string(static_cast<int>(l)) + " m under construction");
+    }
+    for (const auto& a : areas) { // autotrasporti e logistica: yards of trucks and trailers, warehouses, heavy workshops
+        if (!a.tags) continue;
+        std::string name = tag(*a.tags, "name") + " " + tag(*a.tags, "operator") + " " + tag(*a.tags, "industrial") + " " + tag(*a.tags, "building") + " " +
+                           tag(*a.tags, "shop") + " " + tag(*a.tags, "office") + " " + tag(*a.tags, "craft");
+        for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto has = [&](const char* w) { return name.find(w) != std::string::npos; };
+        const bool workshop = has("officina") || has("truck_repair") || has("car_repair") || has("meccanica") || has("gommista");
+        const bool logistics = workshop || has("logistic") || has("trasport") || has("autotrasport") || has("spedizion") || has("corriere") || has("warehouse") ||
+                               has("magazzino") || has("dhl") || has("gls") || has("bartolini") || has("sda") || has("amazon") || has("ceva") ||
+                               has("schenker") || has("kuehne") || has("deposito") || has("frigorif") || has("vivai") || has("piante");
+        if (!logistics) continue;
+        const Turned b = box_of(a.p);
+        const double k = scale_at(tile_at(b.c));
+        const int rows = workshop ? 3 : (std::clamp)(static_cast<int>(b.w * k / 9), 1, 4);
+        const int per = workshop ? 2 : (std::clamp)(static_cast<int>(b.l * k / 18), 1, 5);
+        const unsigned q = hash_of(a.id);
+        int n = 0;
+        for (int r = 0; r < rows; ++r)
+            for (int i = 0; i < per; ++i, ++n) {
+                const V2d p = b.c + b.d * ((i - (per - 1) / 2.0) * 17 / k) + right_of(b.d) * ((r - (rows - 1) / 2.0) * 8.5 / k);
+                if (!tile_order.count(tile_at(p)) || road_gap(p) < 2.5) continue;
+                const int type = workshop ? 5 : has("frigorif") ? 1 : has("vivai") || has("piante") ? 2 : static_cast<int>((q + n * 3) % 5);
+                static constexpr int kPaints[6] = {decor::kBlue, decor::kRed, decor::kWhite, decor::kGreen, decor::kOrange, decor::kYellow};
+                add("truck", 4, 16, type, p, (q + n) % 2 ? b.d : b.d * -1.0, kPaints[(q + n) % 6]);
+            }
+        if (n) log::info("routegen: logistics " + tag(*a.tags, "name") + ", " + std::to_string(n) + " trucks and trailers in the yard");
+    }
+    for (const auto& a : areas) { // SEA Ambiente, SEA Risorse and the waste collection centres
+        if (!a.tags) continue;
+        std::string name = tag(*a.tags, "name") + " " + tag(*a.tags, "operator") + " " + tag(*a.tags, "amenity") + " " + tag(*a.tags, "recycling_type");
+        for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto has = [&](const char* w) { return name.find(w) != std::string::npos; };
+        const bool sea = has("sea ambiente") || has("sea risorse") || has("nettezza") || has("rifiuti") || has("waste_transfer") || has("recycling");
+        if (!sea) continue;
+        const Turned b = box_of(a.p);
+        const double k = scale_at(tile_at(b.c));
+        const bool centre = has("recycling") || has("centro di raccolta") || has("waste_transfer");
+        const int per = (std::clamp)(static_cast<int>(b.l * k / 16), 1, 5);
+        int n = 0;
+        for (int i = 0; i < per; ++i, ++n) {
+            const V2d p = b.c + b.d * ((i - (per - 1) / 2.0) * 15 / k);
+            if (!tile_order.count(tile_at(p)) || road_gap(p) < 2.5) continue;
+            add("waste", 4, 11, centre && i % 2 ? 2 : (i % 3 == 2 ? 1 : 0), p, i % 2 ? b.d : b.d * -1.0, decor::kGreen);
+        }
+        if (n) log::info("routegen: SEA/waste " + tag(*a.tags, "name") + ", " + std::to_string(n) + " vehicles and skips in the yard");
+    }
+    { // now and then a stop is blocked by the waste truck on its round: the bus waits, or squeezes past
+        int blocked = 0;
+        for (const auto& s : stops) {
+            if (s.depot || s.edge < 0 || hash_of(s.id) % 14 != 0) continue;
+            const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
+            const Spot m = spot(e, s.s);
+            const V2d d = s.fwd ? m.d : m.d * -1.0;
+            const V2d p = m.p + d * 7.0 + right_of(d) * ((left_hand ? -1.0 : 1.0) * (e.cls.road_half() - 1.6));
+            if (!tile_order.count(tile_at(p))) continue;
+            add("waste", 4, 11, blocked % 3 == 2 ? 1 : 0, p, d, decor::kGreen);
+            ++blocked;
+        }
+        if (blocked) log::info("routegen: " + std::to_string(blocked) + " stops with a waste vehicle at them");
+    }
+    for (const auto& a : areas) { // where the feste rionali are held: stalls, bunting and the stage stay up all Carnival
+        if (!a.tags) continue;
+        std::string name = tag(*a.tags, "name");
+        for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto has = [&](const char* w) { return name.find(w) != std::string::npos; };
+        const bool square = has("piazza santa maria") || has("piazza manzoni") || has("piazza sant'antonio") || has("piazza cavour") ||
+                            has("piazza dell'amicizia") || has("fornace landini") || has("donatori di sangue") || has("via coppino");
+        if (!square) continue;
+        const Turned b = box_of(a.p);
+        if (!tile_order.count(tile_at(b.c)) || road_gap(b.c) < 3) continue;
+        add("festa", 5.5, 18, 0, b.c, b.d);
+        log::info("routegen: festa rionale at " + tag(*a.tags, "name"));
+    }
+    { // the life of the town, as it stands on the territory
+        const auto lower = [](std::string s) {
+            for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
+        int placed = 0;
+        for (const auto& a : areas) {
+            if (!a.tags) continue;
+            const std::string name = lower(tag(*a.tags, "name") + " " + tag(*a.tags, "amenity") + " " + tag(*a.tags, "shop") + " " + tag(*a.tags, "building"));
+            const auto has = [&](const char* w) { return name.find(w) != std::string::npos; };
+            const Turned b = box_of(a.p);
+            const auto put = [&](const char* kind, V2d p, V2d d) {
+                if (tile_order.count(tile_at(p)) && road_gap(p) > 2.0) add(kind, 5, 16, 0, p, d), ++placed;
+            };
+            if (has("hospital") || has("ospedale")) put("ambulance", b.c, b.d), put("ambulance", b.c + b.d * (10 / scale_at(tile_at(b.c))), b.d * -1.0);
+            else if (a.kind == 6 || has("school") || has("scuola")) put("schoolbus", b.c, b.d);
+            else if (has("supermarket") || has("supermercato") || has("ipercoop") || has("conad") || has("esselunga") || has("lidl") || has("eurospin"))
+                put("delivery", b.c, b.d);
+            else if (has("fuel") || has("distributore") || has("benzina")) put("tanker", b.c, b.d);
+            else if (a.kind == 8 && (b.l * scale_at(tile_at(b.c))) > 60) put("beach", b.c, b.d); // bathing establishments' umbrellas
+            else if (has("piazza cavour") || has("mercato")) put("market", b.c, b.d);
+        }
+        // roadworks and tree pruning along the streets, now and then, always in the same places
+        for (const auto& e : net.edges) {
+            if (e.inner || e.pieces.empty() || e.length < 70 || e.cls.rank > 2 || e.roundabout) continue;
+            const unsigned q = hash_of(e.way);
+            const Spot m = spot(e, e.length * 0.5);
+            const V2d side = m.p + right_of(m.d) * (e.cls.road_half() + 2.6);
+            if (!tile_order.count(tile_at(side))) continue;
+            if (q % 170 == 0) add("roadwork", 4, 20, 0, side, m.d), ++placed;
+            else if (q % 260 == 0) add("prune", 8, 14, 0, side, m.d), ++placed;
+            else if (q % 320 == 0 && e.cls.rank <= 1) add("xmas", 10, 18, 0, m.p, m.d), ++placed;
+        }
+        // level crossings where the railway crosses
+        for (const auto& [id, n] : osm.nodes) {
+            if (tag(n.tags, "railway") != "level_crossing") continue;
+            const V2d p = fr.to_plane(n.lat, n.lon);
+            if (tile_order.count(tile_at(p))) add("crossing", 4.5, 9, 0, p, {1, 0}), ++placed;
+        }
+        // dynamic depots: parked buses, wash and fuel beside the depot stop
+        for (const auto& s : stops)
+            if (s.depot && tile_order.count(tile_at(s.p))) add("depotbus", 5, 24, 0, s.p + V2d{14, 0}, {0, 1}), ++placed;
+        // a broken AI bus now and then, tow truck and replacement behind it
+        for (const auto& s : stops) {
+            if (s.depot || s.edge < 0 || hash_of(s.id) % 37 != 5) continue;
+            const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
+            const Spot m = spot(e, s.s);
+            const V2d d = s.fwd ? m.d : m.d * -1.0;
+            const V2d p = m.p + right_of(d) * ((left_hand ? -1.0 : 1.0) * (e.cls.road_half() - 1.6));
+            if (tile_order.count(tile_at(p))) add("tow", 4, 30, 0, p, d), ++placed;
+        }
+        if (placed) log::info("routegen: town life: " + std::to_string(placed) + " scenes (roadworks, markets, beach, schools, hospital, fuel, depots, breakdowns...)");
+    }
+    { // incidents, floods, fallen trees, tractors, marble, campsites, hotels, stations, park-and-ride, ZTL, roundabouts
+        const auto lower = [](std::string s) {
+            for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
+        int placed = 0;
+        for (const auto& a : areas) {
+            if (!a.tags) continue;
+            const std::string name = lower(tag(*a.tags, "name") + " " + tag(*a.tags, "tourism") + " " + tag(*a.tags, "amenity") + " " +
+                                           tag(*a.tags, "landuse") + " " + tag(*a.tags, "industrial") + " " + tag(*a.tags, "railway") + " " + tag(*a.tags, "shop"));
+            const auto has = [&](const char* w) { return name.find(w) != std::string::npos; };
+            const Turned b = box_of(a.p);
+            const auto put = [&](const char* kind) {
+                if (tile_order.count(tile_at(b.c)) && road_gap(b.c) > 2.0) add(kind, 6, 20, 0, b.c, b.d), ++placed;
+            };
+            if (has("quarry") || has("marmo") || has("segheria") || has("sawmill")) put("quarry");
+            else if (has("camp_site") || has("caravan_site") || has("campeggio")) put("campsite");
+            else if (has("hotel") || has("restaurant") || has("ristorante") || has("albergo")) put("hotel");
+            else if (has("station") || has("stazione")) put("station");
+            else if (has("parking") && (b.l * scale_at(tile_at(b.c))) > 55) put("parkride");
+        }
+        for (const auto& e : net.edges) {
+            if (e.inner || e.pieces.empty() || e.length < 80) continue;
+            const unsigned q = hash_of(e.way + 77);
+            const Spot m = spot(e, e.length * 0.5);
+            if (!tile_order.count(tile_at(m.p))) continue;
+            if (e.roundabout && q % 3 == 0) add("roundabout", 7, 22, 0, m.p, m.d), ++placed;
+            else if (q % 420 == 0 && e.cls.rank <= 2) add("accident", 4, 20, 0, m.p, m.d), ++placed;
+            else if (q % 520 == 0 && e.cls.rank <= 2) add("flood", 3, 24, 0, m.p, m.d), ++placed;
+            else if (q % 460 == 0 && e.cls.rank >= 1) add("fallentree", 6, 20, 0, m.p, m.d), ++placed;
+            else if (q % 300 == 0 && e.cls.rank >= 2) add("tractor", 4, 14, 0, m.p + right_of(m.d) * (e.cls.road_half() - 1.4), m.d), ++placed;
+            else if (q % 380 == 0 && e.cls.rank <= 1) add("ztl", 5.5, 12, 0, m.p, m.d), ++placed;
+        }
+        if (placed) log::info("routegen: incidents and town scenes: " + std::to_string(placed));
+    }
+    { // dynamic passengers at the stops: tourists, students, carnival crowds, beachgoers, queues
+        int placed = 0;
+        for (const auto& s : stops) {
+            if (s.depot || s.edge < 0) continue;
+            std::string name = s.name;
+            for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const auto has = [&](const char* w) { return name.find(w) != std::string::npos; };
+            int type = -1;
+            if (has("stazione") || has("hotel") || has("lungomare") || has("passeggiata") || has("porto")) type = 0;
+            else if (has("scuola") || has("liceo") || has("istituto") || has("universit")) type = 1;
+            else if (has("piazza mazzini") || has("coppino") || has("carnevale") || has("cittadella")) type = 2;
+            else if (has("lido") || has("spiaggia") || has("mare") || has("bagno")) type = 3;
+            else if (hash_of(s.id) % 11 == 0) type = 4; // a full bus went by: these wait for the next one
+            if (type < 0) continue;
+            const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
+            const Spot m = spot(e, s.s);
+            const V2d d = s.fwd ? m.d : m.d * -1.0;
+            const V2d p = s.p + right_of(d) * ((left_hand ? -1.0 : 1.0) * 2.2);
+            if (tile_order.count(tile_at(p))) add("people", 2, 10, type, p, d), ++placed;
+        }
+        if (placed) log::info("routegen: dynamic passengers at " + std::to_string(placed) + " stops");
+    }
     std::map<TileKey, std::vector<Seen>> far_marks;
     const auto free_for = [&](const Seen& s) {
-        if (s.m.kind == "spire" || s.m.kind == "dome" || s.m.kind == "minaret" || s.m.kind == "canopy" || s.m.kind == "arch") return true;
+        if (s.m.kind == "spire" || s.m.kind == "dome" || s.m.kind == "minaret" || s.m.kind == "canopy" || s.m.kind == "arch" || s.m.kind == "ship" || s.m.kind == "boatload" || s.m.kind == "truck" || s.m.kind == "waste" || s.m.kind == "festa" || s.m.kind == "roadwork" || s.m.kind == "crossing" || s.m.kind == "market" || s.m.kind == "beach" ||
+               s.m.kind == "depotbus" || s.m.kind == "ambulance" || s.m.kind == "tanker" || s.m.kind == "delivery" || s.m.kind == "prune" ||
+               s.m.kind == "tow" || s.m.kind == "xmas" || s.m.kind == "schoolbus" || s.m.kind == "accident" || s.m.kind == "flood" ||
+               s.m.kind == "fallentree" || s.m.kind == "tractor" || s.m.kind == "quarry" || s.m.kind == "campsite" || s.m.kind == "hotel" ||
+               s.m.kind == "station" || s.m.kind == "parkride" || s.m.kind == "ztl" || s.m.kind == "roundabout" || s.m.kind == "people")
+            return true;
         const double foot = s.m.kind == "portcrane" ? 13 : s.m.kind == "pylon" ? s.m.high * 0.09 : s.m.kind == "wheel" ? 5 : s.m.size > 0 ? s.m.size / 2 : (std::max)(0.8, s.m.high * 0.07);
         return road_gap(s.p) > foot + 0.4 && area_at(s.p, s.m.kind == "chimney" || s.m.kind == "silo" || s.m.kind == "tank" || s.m.kind == "watertower" || s.m.kind == "lighthouse" || s.m.kind == "obelisk" ? 0u : 0x1u) < 0;
     };

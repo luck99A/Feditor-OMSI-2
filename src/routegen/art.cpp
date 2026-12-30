@@ -1691,10 +1691,10 @@ std::vector<Stroke> letter_strokes(const std::string& text, double wide, double 
             const bool round = len(l.front() - l.back()) < 1e-6;
             for (std::size_t k = 0; k + 1 < l.size(); ++k) { // each stretch by itself, and a round joint after it: a tight bend folded over itself
                 V2d a = l[k], b = l[k + 1];
-                const V2d d = norm(b - a), n{-d.y * thick / 2, d.x * thick / 2};
+                const V2d d = norm(b - a), nrm{-d.y * thick / 2, d.x * thick / 2};
                 if (!round && k == 0) a = a - d * (thick / 2);
                 if (!round && k + 2 == l.size()) b = b + d * (thick / 2);
-                out.push_back({a + n, a - n, b - n, b + n});
+                out.push_back({a + nrm, a - nrm, b - nrm, b + nrm});
                 if (!round && k + 2 == l.size()) continue;
                 const double r = thick / 2, q = r * 0.70710678;
                 const V2d c = l[k + 1];

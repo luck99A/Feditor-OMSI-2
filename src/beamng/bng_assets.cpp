@@ -191,7 +191,7 @@ std::shared_ptr<ReadyMesh> make_ready_mesh(const Vfs& vfs, const Level& level, c
             double acc[4]{0, 0, 0, 0};
             for (const auto& v : sm.vertices)
                 for (int c = 0; c < 4; ++c) acc[c] += static_cast<double>((v.color >> (8 * c)) & 0xFFu) / 255.0;
-            const double nv = (std::max)(std::size_t(1), sm.vertices.size());
+            const double nv = static_cast<double>((std::max)(std::size_t(1), sm.vertices.size()));
             for (int c = 0; c < 4; ++c) sub.solid[c] = static_cast<float>(acc[c] / nv) * bc[c];
             sub.has_solid = true;
             // baseColor ~0: never draw absolute black (tyre marks / missing materials).

@@ -108,19 +108,19 @@ void Gen::add_depot() {
     }
 
     // the depots the map knows
-    std::vector<V2d> known;
+    std::vector<std::pair<V2d, std::string>> known; // where, and what it is called
     const auto is_depot = [](const Tags& t) {
         return tag(t, "amenity") == "bus_depot" || tag(t, "landuse") == "depot" || tag(t, "industrial") == "bus_depot" || tag(t, "industrial") == "depot" || tag(t, "building") == "bus_depot" || tag(t, "depot") == "bus";
     };
     for (const auto& [id, n] : osm.nodes)
-        if (!n.tags.empty() && is_depot(n.tags)) known.push_back(fr.to_plane(n.lat, n.lon));
+        if (!n.tags.empty() && is_depot(n.tags)) known.push_back({fr.to_plane(n.lat, n.lon), tag(n.tags, "name")});
     for (const auto& [id, w] : osm.ways) {
         if (w.nodes.empty() || !is_depot(w.tags)) continue;
         V2d c{};
         int k = 0;
         for (const auto n : w.nodes)
             if (const auto i = osm.nodes.find(n); i != osm.nodes.end()) c = c + fr.to_plane(i->second.lat, i->second.lon), ++k;
-        if (k) known.push_back(c * (1.0 / k));
+        if (k) known.push_back({c * (1.0 / k), tag(w.tags, "name")});
     }
 
     double best = 1e17;
@@ -137,7 +137,7 @@ void Gen::add_depot() {
             TileKey k;
             fr.tile_of(mid, k.first, k.second);
             double off = 1e9;
-            for (const V2d p : known) off = (std::min)(off, len(p - mid));
+            for (const auto& [p, name] : known) off = (std::min)(off, len(p - mid));
             if (off > 120 || !tile_order.count(k)) continue;
             for (const std::size_t in : {s, s ^ 1}) {
                 if (in != s && !open(static_cast<int>(in / 2), in & 1)) continue;
@@ -165,7 +165,7 @@ void Gen::add_depot() {
         if (!tile_order.count(k)) continue;
         double cost = sum / static_cast<double>(ends.size() * 2) + 300.0 * e.cls.rank + (least < 250 ? 600.0 : 0.0);
         bool there = false;
-        for (const V2d p : known)
+        for (const auto& [p, name] : known)
             if (const double d = len(p - mid); d < 160) there = true, cost = (std::min)(cost, d - 1e6);
         if (cost < best) best = cost, at = static_cast<int>(s), real = there;
     }
@@ -256,6 +256,39 @@ void Gen::add_depot() {
             r.stops_at = {-1, -1};
             routes.push_back(std::move(r));
         }
+    if (opt.auto_area) { // the area's other depots stand on the map too, each with its stop
+        const V2d home_mid = spot(home, home.length * 0.5).p;
+        int extra = 0;
+        for (const auto& [p, name] : known) {
+            if (len(p - home_mid) < 150) continue; // (the main one, already there)
+            int state = -1;
+            double least = 150;
+            for (std::size_t q = 0; q < N; ++q) {
+                const auto& e = net.edges[q / 2];
+                if (!open(static_cast<int>(q / 2), q & 1) || e.length < 14) continue;
+                const V2d mid = spot(e, e.length * 0.5).p;
+                TileKey k;
+                fr.tile_of(mid, k.first, k.second);
+                if (!tile_order.count(k)) continue;
+                if (const double d = len(p - mid); d < least) least = d, state = static_cast<int>(q);
+            }
+            if (state < 0) continue;
+            const auto& e = net.edges[static_cast<std::size_t>(state / 2)];
+            Stop d;
+            d.edge = state / 2, d.fwd = state & 1, d.s = e.length * 0.5;
+            d.name = name.empty() ? std::string(tr_lit("Depósito")) + " " + std::to_string(extra + 2) : name;
+            d.depot = true;
+            const Spot m = spot(e, d.s);
+            const V2d dir = d.fwd ? m.d : m.d * -1.0;
+            d.p = m.p + right_of(dir) * (kerb * (e.cls.road_half() - 0.4));
+            fr.tile_of(d.p, d.tile.first, d.tile.second);
+            if (!tile_order.count(d.tile)) continue;
+            d.id = next_id++;
+            stops.push_back(d);
+            ++extra;
+        }
+        if (extra) log::info("routegen depot: " + std::to_string(extra) + " more depots of the area on the map");
+    }
     job.note(tr_lit("Los turnos salen de un depósito y vuelven ahí al terminar. Se puede mover la parada «Depósito» en el editor."));
     log::info("routegen depot: in " + home.name + (real ? " (mapped)" : "") + ", " + std::to_string(made_n) + " empty ways, " + std::to_string(static_cast<int>(metres)) + " m");
 }

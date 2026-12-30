@@ -990,30 +990,30 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
             }
 
             // Optional tags after path floats.
-            for (std::size_t j = i + 1; j < lines.size(); ++j) {
-                const auto tj = trim(lines[j]);
+            for (std::size_t j_tag = i + 1; j_tag < lines.size(); ++j_tag) {
+                const auto tj = trim(lines[j_tag]);
                 if (tj.empty()) continue;
                 if (tj.front() != '[') break;
-                if (ieq(tj, "[use_traffic_light]") && j + 1 < lines.size()) {
+                if (ieq(tj, "[use_traffic_light]") && j_tag + 1 < lines.size()) {
                     path.has_use_traffic_light = true;
-                    path.use_traffic_light = static_cast<int>(parse_f(trim(lines[j + 1]), -1.f));
-                    i = j + 1;
+                    path.use_traffic_light = static_cast<int>(parse_f(trim(lines[j_tag + 1]), -1.f));
+                    i = j_tag + 1;
                     continue;
                 }
                 if (ieq(tj, "[crossingproblem]")) {
                     path.crossing_problem = true;
-                    i = j;
+                    i = j_tag;
                     continue;
                 }
-                if (ieq(tj, "[switchdir]") && j + 1 < lines.size()) {
+                if (ieq(tj, "[switchdir]") && j_tag + 1 < lines.size()) {
                     path.has_switch_dir = true;
-                    path.switch_dir = static_cast<int>(parse_f(trim(lines[j + 1]), 0.f));
-                    i = j + 1;
+                    path.switch_dir = static_cast<int>(parse_f(trim(lines[j_tag + 1]), 0.f));
+                    i = j_tag + 1;
                     continue;
                 }
                 if (ieq(tj, "[blockpath]")) {
                     path.block_path = true;
-                    i = j;
+                    i = j_tag;
                     continue;
                 }
                 break;

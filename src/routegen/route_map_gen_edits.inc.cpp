@@ -292,11 +292,42 @@ std::vector<Gen::Depot> Gen::depots() const {
     };
     const auto add = [&](const std::string& bus) {
         if (std::any_of(v.begin(), v.end(), [&](const Depot& d) { return same(d.bus, bus); })) return;
-        v.push_back({v.empty() ? std::string("Busses") : "Busses_" + std::to_string(v.size() + 1), bus});
+        v.push_back({v.empty() && !hist_depot.empty() ? hist_depot
+                                                       : v.empty() ? std::string("Busses") : "Busses_" + std::to_string(v.size() + 1),
+                     bus});
     };
     if (!routes.empty()) add(bus_of(routes[0].v.ref)); // (the one set_depot_bus changes)
     add(bus_of(""));
     for (const auto& [ref, bus] : opt.edits.line_bus) add(bus_of(ref));
+    if (opt.auto_area) { // every depot OpenStreetMap has in the map's tiles gets its group too
+        const auto is_depot = [](const Tags& t) {
+            return tag(t, "amenity") == "bus_depot" || tag(t, "landuse") == "depot" || tag(t, "industrial") == "bus_depot" ||
+                   tag(t, "industrial") == "depot" || tag(t, "building") == "bus_depot" || tag(t, "depot") == "bus";
+        };
+        const auto group_of = [&](const Tags& t) {
+            std::string name = tag(t, "name");
+            if (name.empty()) name = tag(t, "operator");
+            if (name.empty()) name = "Deposito_" + std::to_string(v.size() + 1);
+            for (auto& c : name)
+                if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') c = '_';
+            if (!std::any_of(v.begin(), v.end(), [&](const Depot& d) { return d.name == name; })) v.push_back({name, bus_of("")});
+        };
+        const auto here = [&](V2d p) {
+            TileKey k;
+            fr.tile_of(p, k.first, k.second);
+            return tile_order.count(k) > 0;
+        };
+        for (const auto& [id, n] : osm.nodes)
+            if (!n.tags.empty() && is_depot(n.tags) && here(fr.to_plane(n.lat, n.lon))) group_of(n.tags);
+        for (const auto& [id, w] : osm.ways) {
+            if (w.nodes.empty() || !is_depot(w.tags)) continue;
+            V2d c{};
+            int k = 0;
+            for (const auto n : w.nodes)
+                if (const auto i = osm.nodes.find(n); i != osm.nodes.end()) c = c + fr.to_plane(i->second.lat, i->second.lon), ++k;
+            if (k && here(c * (1.0 / k))) group_of(w.tags);
+        }
+    }
     return v;
 }
 std::string Gen::depot_of(const std::string& ref) const {

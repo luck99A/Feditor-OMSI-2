@@ -51,7 +51,7 @@ std::vector<MacroBlock> parse_macros(const std::vector<std::string>& lines) {
     return macros;
 }
 
-void scan_references(const std::string& text, const std::regex& re, const char* prefix,
+void scan_references(const std::string& text, const std::regex& re, const char* /*prefix*/,
                      const std::function<void(const std::string&)>& on_name) {
     std::sregex_iterator it(text.begin(), text.end(), re);
     const std::sregex_iterator end;

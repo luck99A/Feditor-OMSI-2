@@ -49,7 +49,7 @@ public:
     virtual void shutdown() = 0;
     [[nodiscard]] virtual std::size_t gpu_mesh_count() const = 0;
     [[nodiscard]] virtual std::size_t last_frame_draws() const { return 0; }
-    virtual void set_debug_origin(const f4f23ma::f4& origin) {}
+    virtual void set_debug_origin(const f4f23ma::f4&) {}
     virtual void draw_overlay() {}
     virtual void set_pending_screenshot(const std::filesystem::path& path) { (void)path; }
 };

@@ -91,10 +91,10 @@ std::set<std::pair<int, int>> allowed_turns(const Network& n, int ci, const std:
                 // (back into the same street only round a loop at its end)
                 if (!o.out || o.node != at.node || (o.edge == s.edge && o.b == s.b && (ends.size() > 1 || at.used.empty()))) continue;
                 if (denied(at.before, at.way, at.node, o.way)) continue;
-                const std::pair<int, int> k{s.edge * 2 + s.b, o.edge * 2 + o.b};
-                out.insert(k);
+                const std::pair<int, int> key{s.edge * 2 + s.b, o.edge * 2 + o.b};
+                out.insert(key);
                 if (!via) continue;
-                if (const auto [it, fresh] = dist.try_emplace(k, at.len); fresh || at.len < it->second) it->second = at.len, (*via)[k] = at.way_used;
+                if (const auto [it, fresh] = dist.try_emplace(key, at.len); fresh || at.len < it->second) it->second = at.len, (*via)[key] = at.way_used;
             }
             if (at.used.size() >= 8) continue;
             for (const int ii : inner) {

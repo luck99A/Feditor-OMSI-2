@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "omsi/path_utf8.hpp"
+#include "omsi/utf8_win32.hpp"
 #include "ui/editor_side_panel.hpp"
 #include "ui/editor_side_panel_ids.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
@@ -692,7 +693,7 @@ void EditorSidePanel::read_tile_page_edits(map::EditorGeoSettings& out) const {
     if (t_link_aerial_) {
         wchar_t buf[1024]{};
         GetWindowTextW(t_link_aerial_, buf, 1024);
-        const std::string url(buf, buf + wcslen(buf));
+        const std::string url = omsi::wide_to_utf8(std::wstring(buf));
         if (out.satellite_provider == map::SatelliteProvider::CustomAerialUrl)
             out.custom_aerial_url = url;
         else if (out.satellite_provider == map::SatelliteProvider::OmsiLinkAerial)
@@ -701,7 +702,7 @@ void EditorSidePanel::read_tile_page_edits(map::EditorGeoSettings& out) const {
     if (t_api_key_) {
         wchar_t buf[512]{};
         GetWindowTextW(t_api_key_, buf, 512);
-        const std::string key(buf, buf + wcslen(buf));
+        const std::string key = omsi::wide_to_utf8(std::wstring(buf));
         if (!key.empty()) {
             if (out.satellite_provider == map::SatelliteProvider::MapTiler) out.maptiler_api_key = key;
             else if (out.satellite_provider == map::SatelliteProvider::BingAerial ||

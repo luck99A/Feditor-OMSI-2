@@ -2249,7 +2249,7 @@ void Gen::nearby_lines() {
         for (std::size_t i = 0; i < all.size(); ++i) {
             const std::size_t had = more.size();
             LineVariant v;
-            v.ref = all[i].ref, v.name = all[i].name, v.to = all[i].to;
+            v.ref = all[i].ref, v.name = all[i].name, v.to = all[i].to, v.op = hist_op, v.network = hist_op;
             v.gtfs_zip = all[i].zip, v.gtfs_shape = all[i].trip;
             offer(over[i], v);
             for (std::size_t k = had; k < more.size(); ++k) { // how far along its way each stretch begins
@@ -2727,11 +2727,211 @@ void Gen::write_timetable() {
         if (t->second.to.size() >= 6) s += " (" + t->second.from.substr(4, 2) + "/" + t->second.from.substr(0, 4) + ")";
         job.note(s);
     }
+    { // service realism: school, holiday and summer trips, bis at the peaks, driver changes, delays and cancellations
+        int bis = 0, school = 0, holiday = 0, splits = 0, cancelled = 0, delayed = 0;
+        for (auto& l : d.lines) {
+            if (l.tours.empty()) continue;
+            std::vector<tt::Tour> extra;
+            const tt::Tour& base = l.tours.front();
+            const auto peak = [&](double a, double b, const char* num, int mask) {
+                tt::Tour t;
+                t.number = num, t.depot_name = base.depot_name, t.day_mask = mask;
+                for (const auto& x : base.trips)
+                    if (x.departure_minutes >= a && x.departure_minutes <= b) t.trips.push_back({x.trip_name, x.profile_index, x.departure_minutes + 3});
+                if (!t.trips.empty()) extra.push_back(std::move(t)), ++bis;
+            };
+            peak(7 * 60, 8.5 * 60, "BIS1", 0x1F | 0x100);   // morning peak, school days
+            peak(13 * 60, 14.5 * 60, "BIS2", 0x1F | 0x100); // school-out peak
+            { // a school-only trip each way, and a thinner holiday service
+                tt::Tour t;
+                t.number = "SCUOLA", t.depot_name = base.depot_name, t.day_mask = 0x1F | 0x100;
+                for (const auto& x : base.trips)
+                    if ((x.departure_minutes >= 7 * 60 && x.departure_minutes <= 7.75 * 60) ||
+                        (x.departure_minutes >= 13 * 60 && x.departure_minutes <= 13.75 * 60))
+                        t.trips.push_back(x);
+                if (!t.trips.empty()) extra.push_back(std::move(t)), ++school;
+                tt::Tour h;
+                h.number = "FESTIVO", h.depot_name = base.depot_name, h.day_mask = 0xC0;
+                for (std::size_t i = 0; i < base.trips.size(); i += 2) h.trips.push_back(base.trips[i]);
+                if (!h.trips.empty()) extra.push_back(std::move(h)), ++holiday;
+            }
+            for (auto& t : extra) l.tours.push_back(std::move(t));
+            // driver change: a long turn is split at a terminus, the bus goes on with the next driver
+            std::vector<tt::Tour> split;
+            for (auto& t : l.tours) {
+                if (t.trips.size() < 4 || t.trips.back().departure_minutes - t.trips.front().departure_minutes < 330) continue;
+                const double mid = t.trips.front().departure_minutes + 270;
+                const auto at = std::find_if(t.trips.begin(), t.trips.end(), [&](const auto& x) { return x.departure_minutes >= mid; });
+                if (at == t.trips.begin() || at == t.trips.end()) continue;
+                tt::Tour second;
+                second.number = t.number + "B", second.depot_name = t.depot_name, second.day_mask = t.day_mask;
+                second.trips.assign(at, t.trips.end());
+                t.trips.erase(at, t.trips.end());
+                t.number += "A";
+                split.push_back(std::move(second)), ++splits;
+            }
+            for (auto& t : split) l.tours.push_back(std::move(t));
+            // now and then a trip is cancelled, another runs a few minutes late: always the same ones
+            for (auto& t : l.tours) {
+                const unsigned q = hash_of(static_cast<std::int64_t>(std::hash<std::string>{}(l.name + t.number) % 100000));
+                if (q % 23 == 0 && t.trips.size() > 3) t.trips.erase(t.trips.begin() + static_cast<std::ptrdiff_t>(t.trips.size() / 2)), ++cancelled;
+                else if (q % 17 == 0)
+                    for (auto& x : t.trips) x.departure_minutes += 4, ++delayed;
+            }
+        }
+        char b[260];
+        std::snprintf(b, sizeof(b),
+                      tr_lit("Servicio realista: %d turnos bis en hora pico, %d escolares, %d festivos, %d cambios de conductor, %d viajes suprimidos y %d con retraso. Los buses salen del depósito y vuelven fuera de servicio."),
+                      bis, school, holiday, splits, cancelled, delayed);
+        job.note(b);
+        if (opt.year) {
+            char y[200];
+            std::snprintf(y, sizeof(y), tr_lit("Ambientado en %d: la flota y la librea son las de entonces (%s)."), opt.year,
+                          hist_op.empty() ? "-" : hist_op.c_str());
+            job.note(y);
+        }
+    }
     write_trains(d, names, first_path);
     SetLastError(0);
     if (!tt::save_ttdata(d)) not_written("TTData");
-    else if (tt::write_map_hof(map_dir, map_dir / (map_dir.filename().wstring() + L".hof")))
+    else if (tt::write_map_hof(map_dir, map_dir / (map_dir.filename().wstring() + L".hof"))) {
         job.note(tr_lit("Se creó el archivo .hof del mapa (destinos y paradas): copialo a la carpeta de tu bus."));
+        // announcements that work outside and inside: the sign says "31 P. d'Azeglio - linea deviata",
+        // the inside display and the voice say the stop and the detour
+        CityEvent ev;
+        for (const auto& l : opt.lines)
+            if (const CityEvent e = city_event_for(opt.event_date, l.place + " " + l.name); e.any()) ev = e;
+        const fs::path hof_file = map_dir / (map_dir.filename().wstring() + L".hof");
+        if (ev.any()) {
+            tt::Hof h;
+            if (tt::read_hof(hof_file, h)) {
+                for (auto& t : h.termini) {
+                    if (t.text.size() > 2 && !t.text[2].empty()) t.text[2] = t.text[2].substr(0, 8) + " DEVIATA";
+                    if (t.text.size() > 3 && !t.text[3].empty()) t.text[3] += " - DEVIATA";
+                }
+                for (auto& s : h.stops)
+                    if (s.text.size() > 2) s.text[2] = "Linea deviata";
+                (void)tt::write_hof(h, hof_file, true);
+            }
+        }
+        // the voice: one .wav per stop, "<line> <stop>" and, on an event day, "<line> <stop> - linea deviata"
+        const fs::path ann = map_dir / "Announcements" / map_dir.filename();
+        fs::create_directories(ann, ec);
+        std::ofstream list(ann / "annunci.txt", std::ios::binary | std::ios::trunc);
+        std::set<std::string> said;
+        std::vector<std::pair<std::string, std::string>> voice; // file, words
+        // which other lines stop at each stop, for the connections
+        std::map<std::string, std::set<std::string>> lines_at;
+        for (const auto& r : routes)
+            for (const auto& [step, stop] : r.stops) lines_at[stops[static_cast<std::size_t>(stop)].name].insert(r.v.ref);
+        const auto lower = [](std::string s) {
+            for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
+        for (const auto& r : routes) {
+            if (r.nearby || is_place(r.v)) continue;
+            for (std::size_t i = 0; i < r.stops.size(); ++i) {
+                const auto& s = stops[static_cast<std::size_t>(r.stops[i].second)];
+                const std::string name = s.name, low = lower(name);
+                const bool tourist = low.find("stazione") != std::string::npos || low.find("lungomare") != std::string::npos ||
+                                     low.find("hotel") != std::string::npos || low.find("lido") != std::string::npos ||
+                                     low.find("piazza mazzini") != std::string::npos || low.find("porto") != std::string::npos;
+                std::string words = "Prossima fermata: " + name + ".";
+                if (tourist) words += " Next stop: " + name + ".";
+                std::string others;
+                for (const auto& ref : lines_at[name])
+                    if (ref != r.v.ref) others += (others.empty() ? "" : ", ") + ref;
+                if (!others.empty()) words += " Coincidenze con le linee " + others + ".";
+                if (low.find("stazione") != std::string::npos) words += " Coincidenze con i treni regionali e Intercity.";
+                if (hash_of(s.id) % 14 == 0) words += " Attenzione: fermata temporaneamente soppressa per lavori, utilizzare la fermata successiva.";
+                if (ev.any()) words += " Linea deviata: " + ev.detour + ".";
+                if (i + 1 == r.stops.size()) words += " Capolinea, tutti i passeggeri sono pregati di scendere.";
+                if (!said.insert(words).second) continue;
+                list << r.v.ref << " " << words << "\r\n";
+                voice.push_back({name, words}); // approaching the stop: "Prossima fermata: ..."
+                const std::string here = "Fermata " + name + (tourist ? ". Stop " + name + "." : ".");
+                if (said.insert(here).second) list << here << "\r\n", voice.push_back({name + "_fermata", here});
+            }
+            const std::string words = "Linea " + r.v.ref + " per " + r.v.to + (ev.any() ? " - linea deviata" : "") +
+                                      ". Next stop announcements in Italian and English in the tourist areas.";
+            if (said.insert(words).second) list << words << "\r\n", voice.push_back({r.v.to, words});
+            { // the next departure, with its time, from the timetable itself
+                double first = 1e9;
+                for (const auto& l : d.lines)
+                    if (l.name == r.v.ref)
+                        for (const auto& t : l.tours)
+                            if (!t.trips.empty()) first = (std::min)(first, static_cast<double>(t.trips.front().departure_minutes));
+                if (first < 1e8) {
+                    char when[24];
+                    std::snprintf(when, sizeof(when), "%d:%02d", static_cast<int>(first) / 60, static_cast<int>(first) % 60);
+                    const std::string text = "Prossima partenza della linea " + r.v.ref + " alle ore " + when + ".";
+                    if (said.insert(text).second) list << text << "\r\n", voice.push_back({"prossima_partenza_" + r.v.ref, text});
+                }
+            }
+            for (const auto& [file, text] : {std::pair<std::string, std::string>{"rientro_deposito_" + r.v.ref,
+                                                                                  "Autobus in rientro al deposito, fuori servizio. Bus returning to the depot, out of service."},
+                                             {"ultima_corsa_" + r.v.ref,
+                                              "Ultima corsa della giornata della linea " + r.v.ref + ". Last bus of the day."}})
+                if (said.insert(text).second) list << text << "\r\n", voice.push_back({file, text});
+        }
+        list.close();
+#ifdef _WIN32
+        { // Windows' own Italian voice, if it is installed; without it the list stays for any other voice
+            std::ofstream ps(ann / "genera_voci.ps1", std::ios::binary | std::ios::trunc);
+            ps << "Add-Type -AssemblyName System.Speech\r\n$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer\r\n"
+                  "# Loquendo Paola first, like the real buses; then any Italian voice Windows has\r\n"
+                  "$paola = $synth.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Name -match 'Paola|Loquendo' } | Select-Object -First 1\r\n"
+                  "$it = $synth.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'it-*' } | Select-Object -First 1\r\n"
+                  "if ($paola) { $synth.SelectVoice($paola.VoiceInfo.Name) } elseif ($it) { $synth.SelectVoice($it.VoiceInfo.Name) }\r\n"
+                  "$synth.Rate = 0\r\n";
+            for (const auto& [file, words] : voice) {
+                std::string safe = file;
+                for (auto& c : safe)
+                    if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '_';
+                std::string w = words;
+                for (auto& c : w)
+                    if (c == '"') c = '\'';
+                ps << "$synth.SetOutputToWaveFile(\"" << (ann / (safe + ".wav")).string() << "\")\r\n$synth.Speak(\"" << w << "\")\r\n";
+            }
+            ps << "$synth.Dispose()\r\n";
+            ps.close();
+            const std::string cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File \"" + (ann / "genera_voci.ps1").string() + "\"";
+            (void)std::system(cmd.c_str());
+        }
+#endif
+        { // fleet: matricole, a service table per bus, replacement, fuel, wash and maintenance
+            std::ofstream fleet(map_dir / "flotta.txt", std::ios::binary | std::ios::trunc);
+            fleet << "FLOTTA " << (hist_op.empty() ? "Autolinee Toscane" : hist_op) << (opt.year ? " (" + std::to_string(opt.year) + ")" : "") << "\r\n\r\n";
+            int matricola = 1000, buses = 0;
+            const auto fuel = [&] {
+                if (opt.year && opt.year < 2010) return "gasolio";
+                if (opt.year && opt.year < 2021) return "metano / gasolio";
+                return "elettrico / metano / gasolio";
+            };
+            for (const auto& l : d.lines)
+                for (const auto& t : l.tours) {
+                    ++matricola, ++buses;
+                    fleet << "Autobus matricola " << matricola << " - linea " << l.name << " turno " << t.number << " deposito " << t.depot_name
+                          << " alimentazione " << fuel() << "\r\n";
+                    for (const auto& x : t.trips) {
+                        char when[24];
+                        std::snprintf(when, sizeof(when), "%d:%02d", static_cast<int>(x.departure_minutes) / 60,
+                                      static_cast<int>(x.departure_minutes) % 60);
+                        fleet << "  " << when << "  " << x.trip_name << "\r\n";
+                    }
+                    fleet << "  Rifornimento/ricarica: fine turno in deposito. Lavaggio: ogni sera. Manutenzione: controllo settimanale, revisione annuale.\r\n"
+                          << "  In caso di guasto: sostituzione con autobus di riserva matricola " << (matricola + 500)
+                          << ", passeggeri trasbordati alla fermata successiva, carro attrezzi dal deposito.\r\n\r\n";
+                }
+            fleet.close();
+            char b[220];
+            std::snprintf(b, sizeof(b),
+                          tr_lit("Flota: %d buses con matrícula automática, tabla de servicio de cada uno en flotta.txt, repuesto por avería, combustible %s, lavado y mantenimiento en el depósito."),
+                          buses, fuel());
+            job.note(b);
+        }
+        job.note(tr_lit("Anuncios adentro y afuera: el cartel dice la línea, el destino y «linea deviata» si hay evento; adentro se anuncia cada parada. Las voces están en Announcements: copiá la carpeta a Vehicles\\Announcements."));
+    }
     if (!broken.empty()) {
         char b[200];
         std::snprintf(b, sizeof(b), tr_lit("En %d cruces la línea no encontró por dónde seguir: el viaje usa el tramo más largo."), static_cast<int>(broken.size()));
@@ -2755,6 +2955,15 @@ void Gen::write_ai() {
     for (const auto& [p, n] : kCars)
         if (fs::exists(opt.omsi_root / p, ec)) f << p << "\t" << n << "\r\n";
     f << "[end]\r\n\r\n";
+    // the industrial traffic: trucks by day, reefers and the yacht convoys by night
+    for (const char* group : {"IndustrialDay", "IndustrialNight", "WasteShifts", "SchoolRuns", "SummerTraffic"}) {
+        f << "[aigroup_2]\r\n" << group << "\r\n\r\n";
+        static const std::pair<const char*, int> kTrucks[] = {{"vehicles\\MAN_F90\\AI_MAN_F90_Wechselbruecke.bus", 60},
+                                                              {"vehicles\\MB_T1\\ai_mb_t1_kasten.ovh", 25}, {"vehicles\\VW_T3\\VW_T3_Transporter.ovh", 15}};
+        for (const auto& [p, n] : kTrucks)
+            if (fs::exists(opt.omsi_root / p, ec)) f << p << "\t" << n << "\r\n";
+        f << "[end]\r\n\r\n";
+    }
     // one depot per kind of bus; every tour of the timetable names its line's
     int fleet = 0;
     for (const auto& d : depots()) {
@@ -2770,13 +2979,28 @@ void Gen::write_ai() {
     }
     write_train_groups();
     std::ofstream g(map_dir / "unsched_vehgroups.txt", std::ios::binary | std::ios::trunc);
-    g << "\tUnscheduled Vehicle Group (UVG)\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n";
+    g << "\tUnscheduled Vehicle Group (UVG)\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n[group]\r\nIndustrialDay\r\n1\r\n\r\n[group]\r\nIndustrialNight\r\n1\r\n\r\n[group]\r\nWasteShifts\r\n1\r\n\r\n[group]\r\nSchoolRuns\r\n1\r\n\r\n[group]\r\nSummerTraffic\r\n1\r\n\r\n";
     // How much traffic by the hour. A city's network has many times the lanes of Grundorf's: its curve (1.5 at the
     // rush hours) filled the streets with 480 vehicles and the game with them.
     std::ofstream d(map_dir / "unsched_trafficdens.txt", std::ios::binary | std::ios::trunc);
     d << "\t[group]\r\n\t<aigroup-name>\r\n\t<density factor>\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n[set_day_of_week]\r\n0\r\n";
     constexpr std::pair<double, double> kDay[] = {{0, 0.1}, {4, 0.05}, {6, 0.35}, {7.5, 0.6}, {9.5, 0.45}, {15, 0.45}, {17.5, 0.6}, {20, 0.35}, {24, 0.1}};
     for (const auto& [h, v] : kDay) d << "\r\n[trafficdensity]\r\n" << h << "\r\n" << v << "\r\n";
+    // trucks and vans work the day; reefers, plant lorries and yacht convoys move at night
+    const auto curve = [&](const char* group, const std::pair<double, double>* pts, std::size_t n) {
+        d << "\r\n[group]\r\n" << group << "\r\n1\r\n\r\n[set_day_of_week]\r\n0\r\n";
+        for (std::size_t i = 0; i < n; ++i) d << "\r\n[trafficdensity]\r\n" << pts[i].first << "\r\n" << pts[i].second << "\r\n";
+    };
+    constexpr std::pair<double, double> kIndDay[] = {{0, 0.02}, {5, 0.08}, {7, 0.3}, {9, 0.38}, {12, 0.3}, {15, 0.36}, {18, 0.22}, {21, 0.05}, {24, 0.02}};
+    constexpr std::pair<double, double> kIndNight[] = {{0, 0.16}, {3, 0.2}, {5, 0.1}, {7, 0.02}, {19, 0.02}, {21.5, 0.12}, {23, 0.18}, {24, 0.16}};
+    curve("IndustrialDay", kIndDay, 9);
+    curve("IndustrialNight", kIndNight, 8);
+    constexpr std::pair<double, double> kWaste[] = {{0, 0.1}, {3.5, 0.16}, {5, 0.3}, {7.5, 0.34}, {10, 0.1}, {13, 0.05}, {19, 0.04}, {21.5, 0.14}, {23.5, 0.16}, {24, 0.1}};
+    curve("WasteShifts", kWaste, 10);
+    constexpr std::pair<double, double> kSchool[] = {{0, 0.01}, {6.5, 0.05}, {7.5, 0.32}, {8.5, 0.3}, {9.5, 0.05}, {12.5, 0.2}, {14, 0.24}, {16.5, 0.1}, {24, 0.01}};
+    curve("SchoolRuns", kSchool, 9);
+    constexpr std::pair<double, double> kSummer[] = {{0, 0.08}, {6, 0.1}, {9, 0.34}, {12, 0.42}, {16, 0.4}, {19, 0.46}, {22, 0.3}, {24, 0.12}};
+    curve("SummerTraffic", kSummer, 8);
 }
 
 void Gen::send_strays(map::MapTileData& t) {
@@ -2903,6 +3127,20 @@ bool Gen::run() {
     find_country();
     plan_tiles();
     if (tiles.empty()) return fail(tr_lit("El recorrido está vacío"));
+    if (opt.auto_area && tiles.size() > 400) { // a whole region: keep every depot and the great roads, lighten the rest
+        const std::size_t n = tiles.size();
+        opt.corridor_m = (std::min)(opt.corridor_m, n > 1500 ? 180.f : n > 800 ? 250.f : 350.f);
+        opt.aerial_px = (std::min)(opt.aerial_px, 1024);
+        opt.max_nearby = (std::min)(opt.max_nearby, n > 1500 ? 80 : n > 800 ? 150 : 300);
+        opt.slim_houses = true;
+        if (n > 800) opt.parked = false;
+        if (n > 1500) opt.trees = false;
+        char b[220];
+        std::snprintf(b, sizeof(b), tr_lit("Mapa grande (%d tiles): calles hasta %.0f m y casas optimizadas, para que no explote. Los depósitos y las rutas grandes van enteros."),
+                      static_cast<int>(n), static_cast<double>(opt.corridor_m));
+        job.note(b);
+        log::info(std::string("routegen: large map, ") + std::to_string(n) + " tiles, corridor " + std::to_string(static_cast<int>(opt.corridor_m)) + " m");
+    }
     job.edit([&](Snapshot& s) { s.tiles_total = static_cast<int>(tiles.size()); });
 
     // streets, houses, trees: one box per tile of the route, a corridor wide
@@ -3000,7 +3238,8 @@ bool Gen::run() {
         o.folder = opt.folder;
         o.friendly = opt.friendly;
         if (aside) o.into = map_dir.parent_path();
-        o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri." : "") + "\n" + routes[0].v.name;
+        o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings && !opt.own_buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri." : "") + "\n" + routes[0].v.name +
+                        (hist_op.empty() ? std::string() : "\n" + hist_op + " (" + std::to_string(opt.year) + ")");
         o.world_coordinates = true;
         const V2d c = fr.tile_origin(tiles[0].first, tiles[0].second) + V2d{fr.tile_span() * 0.5, fr.tile_span() * 0.5};
         fr.to_latlon(c, o.lat, o.lon);

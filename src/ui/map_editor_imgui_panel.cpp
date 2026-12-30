@@ -3357,7 +3357,7 @@ void group_fire_delta(EditorSidePanel& panel, EditorSidePanelImGuiState& st, con
     for (int i = 0; i < 2; ++i) ev.group_delta_pb[i] = pb[i];
     fire(panel, ev);
 }
-void group_common_header(EditorSidePanel& panel, EditorSidePanelImGuiState& st, const MapEditorImGuiArgs& args) {
+void group_common_header(EditorSidePanel& /*panel*/, EditorSidePanelImGuiState& st, const MapEditorImGuiArgs& args) {
     ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.f), omsi::ui::i18n::tr_lit("Grupo: %zu obj / %zu spl"), args.object_group_count, args.spline_group_count);
     ImGui::SameLine();
     ImGui::TextDisabled(omsi::ui::i18n::tr_lit("(valores = centro del grupo)"));
@@ -4371,7 +4371,7 @@ void draw_signal_routes_tab(EditorSidePanel& panel) {
 }
 
 void draw_tool_content(EditorSidePanel& panel, const EditorTool tool, const EditorTilePageInfo& tile_info,
-                       const int selected_object_index, const int selected_spline_index, int& last_cat_sel,
+                       const int selected_object_index, const int selected_spline_index, int& /*last_cat_sel*/,
                        int& last_obj_inst_sel, int& last_spl_inst_sel, const std::filesystem::path& omsi_root,
                        const MapEditorImGuiArgs& args) {
     switch (tool) {

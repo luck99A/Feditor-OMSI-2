@@ -102,13 +102,18 @@ public:
 
 private:
 
+    // One constant-buffer slot: D3D12 requires 256-byte alignment, so the two
+    // matrices (128 bytes) are padded out explicitly instead of implicitly (C4324).
     struct alignas(256) DrawCB {
 
         f4f23ma::ma4 view_proj;
 
         f4f23ma::ma4 object;
 
+        float padding_[32]{};
+
     };
+    static_assert(sizeof(DrawCB) == 256, "DrawCB must fill one 256-byte constant-buffer slot");
 
 
 

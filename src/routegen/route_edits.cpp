@@ -64,7 +64,7 @@ void write_edits(std::ostream& f, const RouteEdits& e) {
     write_pairs(o, "tile-", e.drop_tiles);
     if (e.depot.size() >= 2) {
         o << "ed depot";
-        for (const auto n : e.depot) o << ' ' << n;
+        for (const auto depot_n : e.depot) o << ' ' << depot_n;
         o << '\n';
     }
     for (const auto& r : e.ai_skip) o << "ed noai " << flat(r) << '\n';

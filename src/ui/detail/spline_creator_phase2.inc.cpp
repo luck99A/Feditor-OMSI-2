@@ -55,7 +55,7 @@ HBITMAP rgba_to_hbitmap(const gfx::dx12::CpuRgbaImage& img) {
     return bmp;
 }
 
-HBITMAP load_file_hbitmap(CreatorState* st, const std::filesystem::path& path) {
+HBITMAP load_file_hbitmap(CreatorState* /*st*/, const std::filesystem::path& path) {
     if (const auto img = gfx::dx12::load_image_cpu_rgba(path)) return rgba_to_hbitmap(*img);
     return nullptr;
 }
@@ -77,7 +77,6 @@ void project3d_depth(float x, float y, float z, float yaw, float pitch, float pa
     const float syaw = std::sin(yaw);
     const float cp = std::cos(pitch);
     const float sp = std::sin(pitch);
-    const float rx = x * cyaw - y * syaw;
     const float ry = x * syaw + y * cyaw;
     depth = z * cp + ry * sp;
 }

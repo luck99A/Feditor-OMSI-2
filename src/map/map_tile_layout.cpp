@@ -115,9 +115,6 @@ bool wc_rect_lookup(const MapTileLayout& layout, const std::int32_t grid_x, cons
     if (anchor_ix < 0 || anchor_iy < 0 || anchor_ix >= layout.wc_nx || anchor_iy >= layout.wc_ny) return false;
     const std::size_t idx =
         static_cast<std::size_t>(iy) * static_cast<std::size_t>(layout.wc_nx) + static_cast<std::size_t>(ix);
-    const std::size_t anchor_idx =
-        static_cast<std::size_t>(anchor_iy) * static_cast<std::size_t>(layout.wc_nx) +
-        static_cast<std::size_t>(anchor_ix);
     out.grid_x = grid_x;
     out.grid_y = grid_y;
     // X pitch is per-row (cos(lat)); never subtract anchor column origin from another row's width.

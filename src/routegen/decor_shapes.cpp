@@ -141,7 +141,7 @@ bool pictures(const fs::path& dir) {
            spread(kFiles[kSea], 128, {44, 72, 88}, 3, 8, 8) && tiles.save(dir / kFiles[kTiles]);
 }
 
-double v_of(Paint p) { return (p + 0.5) / kPaints; }
+double v_of(Paint p) { return (static_cast<double>(p) + 0.5) / static_cast<double>(kPaints); }
 unsigned mixed(unsigned s) {
     s = (s ^ (s >> 15)) * 2246822519u;
     s = (s ^ (s >> 13)) * 3266489917u;
@@ -163,7 +163,7 @@ void begin(o3d::WritableMesh& m) {
 }
 
 void quad(o3d::WritableMesh& m, V3 a, V3 b, V3 c, V3 d, Paint paint) {
-    const double v = v_of(paint), w = 0.3 / kPaints, l = long_of(b - a) * 0.2;
+    const double v = v_of(paint), w = 0.3 / static_cast<double>(kPaints), l = long_of(b - a) * 0.2;
     face(m, {a, b, c, d}, {{0, v + w}, {l, v + w}, {l, v - w}, {0, v - w}}, kPlain);
 }
 
@@ -413,6 +413,404 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             }
         }
         bar(m, P(0, 0, h * 0.93), P(0, 0, h + 1.2), 0.12, kDark);
+    } else if (k.kind == "ship" || k.kind == "boatload") {
+        const bool load = k.kind == "boatload"; // a boat on its trailer, escort lights and all, as it travels by night
+        const double L = k.size > 0 ? k.size : 45, W = (std::min)(L * 0.22, 11.0), keel = load ? 1.6 : 2.2, deck = keel + h * 0.55;
+        const auto hull = [&](double y0, double y1, double w0, double w1) { // one slice of the hull, bow tapering
+            for (const int s : {-1, 1}) {
+                quad(m, P(s * w0 * 0.35, y0, keel), P(s * w1 * 0.35, y1, keel + (y1 > L * 0.3 ? 1.2 : 0)), P(s * w1, y1, deck), P(s * w0, y0, deck), col(kWhite));
+                quad(m, P(s * w0, y0, deck), P(s * w1, y1, deck), P(s * w1 * 0.92, y1, deck + h * 0.16), P(s * w0 * 0.92, y0, deck + h * 0.16), kDark); // the window band
+            }
+            quad(m, P(-w0 * 0.35, y0, keel), P(w0 * 0.35, y0, keel), P(w1 * 0.35, y1, keel), P(-w1 * 0.35, y1, keel), kRed); // antifouling below
+        };
+        hull(-L / 2, -L * 0.18, W / 2, W / 2), hull(-L * 0.18, L * 0.22, W / 2, W * 0.46), hull(L * 0.22, L / 2, W * 0.46, W * 0.05);
+        quad(m, P(-W / 2, -L / 2, keel), P(W / 2, -L / 2, keel), P(W / 2, -L / 2, deck + h * 0.16), P(-W / 2, -L / 2, deck + h * 0.16), col(kWhite)); // stern
+        block(m, P(0, -L * 0.08, deck + h * 0.16), d, L * 0.2, W * 0.36, at.z + deck + h * 0.42, col(kWhite));                              // superstructure, half built
+        block(m, P(0, -L * 0.3, deck + h * 0.42), d, L * 0.07, W * 0.3, at.z + deck + h * 0.62, kSteel);                                     // frames still bare
+        for (int i = 0; i < 5; ++i) bar(m, P(-W * 0.3, -L * 0.36 + i * L * 0.03, deck + h * 0.42), P(W * 0.3, -L * 0.36 + i * L * 0.03, deck + h * 0.62), 0.12, kYellow);
+        if (!load) { // on its blocks in the yard, scaffolding and a crane over it
+            for (int i = 0; i < 6; ++i)
+                for (const int s : {-1, 1}) block(m, P(s * W * 0.34, -L / 2 + L * (i + 0.5) / 6, -0.5), d, 0.8, 0.8, at.z + keel, kConcrete);
+            for (const int s : {-1, 1})
+                for (int i = 0; i < 7; ++i) bar(m, P(s * (W / 2 + 1.2), -L / 2 + L * i / 6, 0), P(s * (W / 2 + 1.2), -L / 2 + L * i / 6, deck + h * 0.3), 0.09, kYellow);
+            for (const int s : {-1, 1}) bar(m, P(s * (W / 2 + 1.2), -L / 2, deck + h * 0.3), P(s * (W / 2 + 1.2), L / 2, deck + h * 0.3), 0.09, kYellow);
+            lattice(m, P(W / 2 + 6, -L * 0.2, 0), 0.9, 0.9, at.z + deck + h * 0.9, 0.2, kYellow, 3);
+            bar(m, P(W / 2 + 6, -L * 0.2, deck + h * 0.9), P(-W / 2, L * 0.1, deck + h * 0.9), 0.25, kYellow);
+            bar(m, P(0, -L * 0.05, deck + h * 0.9), P(0, -L * 0.05, deck + h * 0.45), 0.08, kDark);
+        } else { // trailer, tractor and the escort van with its orange lights
+            block(m, P(0, 0, 0.7), d, L * 0.52, 1.3, at.z + 1.5, kDark);
+            for (int i = 0; i < 6; ++i)
+                for (const int s : {-1, 1}) round(m, P(s * 1.35, -L * 0.42 + i * L * 0.15, 0.55), 0.55, 0.55, at.z + 0.6, 8, kBlack);
+            block(m, P(0, L * 0.62, 0.4), d, 3.2, 1.25, at.z + 3.1, kRed);   // tractor
+            block(m, P(0, L * 0.62 + 2.2, 2.2), d, 1.1, 1.15, at.z + 3.6, kGlass);
+            block(m, P(0, -L * 0.68, 0.3), d, 2.6, 1.0, at.z + 2.3, kYellow); // escort van
+            for (const double y : {L * 0.62, -L * 0.68}) block(m, P(0, y, 3.7), d, 0.5, 0.5, at.z + 4.1, kOrange);
+        }
+    } else if (k.kind == "truck") {
+        const int type = static_cast<int>(k.size2); // 0 box 1 reefer 2 plants 3 trailer alone 4 tractor alone 5 workshop
+        const Paint cab = col(kBlue);
+        const auto wheels = [&](double y0, int n) {
+            for (int i = 0; i < n; ++i)
+                for (const int s : {-1, 1}) round(m, P(s * 1.05, y0 + i * 1.35, 0.5), 0.5, 0.5, at.z + 0.55, 8, kBlack);
+        };
+        if (type != 3) { // cab
+            const double tilt = type == 5 ? 0.9 : 0; // in the workshop, cab tipped forward over the engine
+            block(m, P(0, 6.4, 0.5 + tilt), d, 1.15, 1.22, at.z + 3.0 + tilt, cab);
+            block(m, P(0, 7.3, 2.0 + tilt), d, 0.35, 1.1, at.z + 2.95 + tilt, kGlass);
+            block(m, P(0, 5.2, 0.4), d, 0.5, 1.1, at.z + 1.0, kDark);
+            wheels(6.3, 1), wheels(3.4, 2);
+            if (type == 5) block(m, P(0, 5.6, 0.6), d, 0.9, 0.9, at.z + 1.5, kSteel); // the engine, bare
+        }
+        if (type == 4) { // tractor alone, fifth wheel bare
+            round(m, P(0, 2.2, 1.15), 0.75, 0.75, at.z + 1.3, 10, kDark);
+        } else { // the trailer / body
+            const double y1 = type == 3 ? 6.8 : 4.4, y0 = -7.6;
+            if (type == 2) { // plants: open sides, green rows under a net
+                block(m, P(0, (y0 + y1) / 2, 0.9), d, (y1 - y0) / 2, 1.25, at.z + 1.25, kSteel);
+                for (int i = 0; i < 9; ++i)
+                    for (const int s : {-1, 0, 1}) wood(m, P(s * 0.75, y0 + 0.8 + i * 1.25, 1.2), 0.62, 1.5, static_cast<unsigned>(i * 7 + s + 3));
+                for (const int s : {-1, 1}) bar(m, P(s * 1.25, y0, 3.1), P(s * 1.25, y1, 3.1), 0.07, kGreen);
+            } else {
+                block(m, P(0, (y0 + y1) / 2, 1.05), d, (y1 - y0) / 2, 1.28, at.z + 3.95, type == 1 ? kWhite : col(kSteel));
+                if (type == 1) block(m, P(0, y1 + 0.18, 2.6), d, 0.18, 0.95, at.z + 3.7, kGlass); // the reefer unit on the front
+                for (int i = 0; i < 6; ++i) bar(m, P(-1.3, y0 + 1 + i * 1.9, 1.2), P(-1.3, y0 + 1 + i * 1.9, 3.9), 0.06, kDark);
+            }
+            wheels(y0 + 0.9, 3);
+            if (type == 3) for (const int s : {-1, 1}) bar(m, P(s * 1.0, y1 - 0.6, 0), P(s * 1.0, y1 - 0.6, 1.1), 0.09, kDark); // landing legs
+        }
+    } else if (k.kind == "waste") {
+        const int type = static_cast<int>(k.size2); // 0 compactor 1 sweeper 2 skips of a collection centre
+        if (type == 2) {
+            for (int i = 0; i < 4; ++i) { // open skips in a row, full of what the town threw away
+                const double y = -6 + i * 4.0;
+                block(m, P(0, y, 0.15), d, 1.7, 1.15, at.z + 1.7, i % 2 ? kGreen : kOrange);
+                block(m, P(0, y, 1.55), d, 1.55, 1.0, at.z + 1.95, kDark);
+            }
+        } else {
+            block(m, P(0, 3.6, 0.5), d, 1.05, 1.18, at.z + 2.9, kWhite); // cab
+            block(m, P(0, 4.45, 1.95), d, 0.32, 1.05, at.z + 2.85, kGlass);
+            block(m, P(0, 3.6, 2.95), d, 0.7, 0.7, at.z + 3.3, kOrange); // beacon
+            for (const double y : {3.5, -1.8, -3.1})
+                for (const int s : {-1, 1}) round(m, P(s * 1.02, y, 0.5), 0.5, 0.5, at.z + 0.55, 8, kBlack);
+            if (type == 0) { // the compactor body, SEA green, hopper open at the back with bins beside it
+                block(m, P(0, -0.9, 1.0), d, 3.1, 1.28, at.z + 3.85, col(kGreen));
+                block(m, P(0, -4.6, 0.9), d, 0.75, 1.22, at.z + 3.4, kDark);
+                for (const int s : {-1, 1}) block(m, P(s * 1.9, -5.6, 0.1), d, 0.55, 0.45, at.z + 1.25, s < 0 ? kGreen : kYellow);
+            } else { // the sweeper: tank, brushes down, water tank and suction hose
+                block(m, P(0, -0.7, 0.9), d, 2.9, 1.22, at.z + 3.2, col(kGreen));
+                round(m, P(0, -3.9, 1.9), 0.95, 0.95, at.z + 2.0, 10, kSteel);
+                for (const int s : {-1, 1}) {
+                    round(m, P(s * 1.45, 2.2, 0.05), 0.55, 0.75, at.z + 0.35, 10, kYellow); // gutter brushes
+                    bar(m, P(s * 0.9, 1.6, 0.8), P(s * 1.45, 2.2, 0.3), 0.09, kDark);
+                }
+                block(m, P(0, 0.8, 0.25), d, 1.1, 1.15, at.z + 0.75, kDark); // suction box under the belly
+            }
+        }
+    } else if (k.kind == "festa") { // a rione party: stalls, bunting and the little stage
+        for (int i = 0; i < 4; ++i) { // food stalls in a row, awnings up
+            const double y = -9 + i * 6.0;
+            block(m, P(-4.5, y, 0.1), d, 2.2, 1.4, at.z + 2.2, kWhite);
+            block(m, P(-4.5, y, 2.2), d, 2.5, 1.7, at.z + 2.75, i % 2 ? kRed : kGreen);
+            block(m, P(-2.9, y, 0.9), d, 1.9, 0.35, at.z + 1.15, kWood); // counter
+        }
+        block(m, P(4.5, 0, 0.6), d, 3.4, 2.6, at.z + 1.1, kDark);        // stage
+        block(m, P(4.5, 3.2, 1.1), d, 0.25, 2.6, at.z + 4.4, kBlue);     // its backdrop
+        for (const int s : {-1, 1}) block(m, P(4.5 + s * 3.0, 2.6, 1.1), d, 0.55, 0.55, at.z + 3.1, kBlack); // speakers
+        for (int row = 0; row < 3; ++row) { // bunting across the square, bulb by bulb
+            const double y = -8 + row * 8.0;
+            for (const int s : {-1, 1}) bar(m, P(s * 7.5, y, 0), P(s * 7.5, y, 5.2), 0.07, kSteel);
+            for (int i = 0; i < 14; ++i) {
+                const double x0 = -7.5 + i * 15.0 / 14, x1 = -7.5 + (i + 1) * 15.0 / 14;
+                const auto sag = [&](double x) { return 5.2 - 0.9 * (1 - (x / 7.5) * (x / 7.5)); };
+                constexpr Paint kFlags[5] = {kRed, kYellow, kGreen, kBlue, kOrange};
+                bar(m, P(x0, y, sag(x0)), P(x1, y, sag(x1)), 0.03, kDark);
+                quad(m, P(x0 + 0.15, y, sag(x0)), P(x1 - 0.15, y, sag(x1)), P((x0 + x1) / 2, y, sag((x0 + x1) / 2) - 0.55),
+                     P((x0 + x1) / 2, y, sag((x0 + x1) / 2) - 0.55), kFlags[i % 5]);
+            }
+        }
+    } else if (k.kind == "roadwork" || k.kind == "crossing" || k.kind == "market" || k.kind == "beach" || k.kind == "depotbus" ||
+               k.kind == "ambulance" || k.kind == "tanker" || k.kind == "delivery" || k.kind == "prune" || k.kind == "tow" || k.kind == "xmas" ||
+               k.kind == "schoolbus") {
+        const auto cone = [&](double x, double y) { round(m, P(x, y, 0), 0.32, 0.05, at.z + 0.75, 8, kOrange); };
+        const auto bus = [&](double x, double y, Paint paint, bool broken) { // a parked bus, doors shut, maybe broken
+            block(m, P(x, y, 0.55), d, 5.4, 1.28, at.z + 3.15, paint);
+            block(m, P(x, y + 5.35, 0.75), d, 0.18, 1.15, at.z + 2.9, kGlass);
+            for (int i = 0; i < 5; ++i) block(m, P(x - 1.3, y - 3.6 + i * 1.9, 1.75), d, 0.8, 0.05, at.z + 2.75, kGlass);
+            for (const double wy : {y + 3.6, y - 3.4})
+                for (const int s : {-1, 1}) round(m, P(x + s * 1.05, wy, 0.5), 0.5, 0.5, at.z + 0.55, 8, kBlack);
+            if (broken) { block(m, P(x, y + 5.9, 0.4), d, 0.5, 1.0, at.z + 1.5, kDark); cone(x + 2.2, y - 7.5); }
+        };
+        if (k.kind == "roadwork") { // cones, barriers, the temporary light, alternating one-way
+            for (int i = 0; i < 7; ++i) cone(-2.6 + i * 0.15, -9 + i * 3.0);
+            for (const double y : {-9.5, 9.5}) {
+                block(m, P(-1.2, y, 0.5), d, 0.12, 2.6, at.z + 1.15, kOrange);
+                block(m, P(-1.2, y, 0.85), d, 0.13, 2.6, at.z + 1.0, kWhite);
+            }
+            round(m, P(2.8, -10.5, 0), 0.09, 0.07, at.z + 3.1, 6, kDark); // temporary traffic light
+            block(m, P(2.8, -10.5, 2.0), d, 0.22, 0.22, at.z + 3.15, kBlack);
+            for (int i = 0; i < 3; ++i) round(m, P(2.55, -10.5, 2.85 - i * 0.38), 0.11, 0.11, at.z + 2.96 - i * 0.38, 8, i == 0 ? kRed : i == 1 ? kYellow : kGreen);
+            block(m, P(-3.4, -3, 0.2), d, 2.6, 1.1, at.z + 1.5, kYellow); // mini excavator
+            bar(m, P(-3.4, -1.2, 1.5), P(-3.4, 1.6, 3.0), 0.32, kYellow), bar(m, P(-3.4, 1.6, 3.0), P(-3.4, 3.6, 0.6), 0.24, kYellow);
+            block(m, P(-3.4, 4.2, 0.1), d, 1.6, 1.5, at.z + 0.9, kSand); // spoil heap
+        } else if (k.kind == "crossing") { // level crossing: barriers, lights, St Andrew's cross
+            for (const int s : {-1, 1}) {
+                round(m, P(s * 3.6, s * 4.2, 0), 0.09, 0.07, at.z + 3.4, 6, kSteel);
+                bar(m, P(s * 3.6, s * 4.2, 3.4), P(s * 2.9, s * 4.2, 4.3), 0.09, kWhite), bar(m, P(s * 3.6, s * 4.2, 4.3), P(s * 2.9, s * 4.2, 3.4), 0.09, kWhite);
+                for (const int q : {-1, 1}) round(m, P(s * 3.6 + q * 0.28, s * 4.2, 2.9), 0.14, 0.14, at.z + 3.05, 8, kRed);
+                block(m, P(s * 3.6, s * 4.2, 0.1), d, 0.5, 0.5, at.z + 1.1, kConcrete);
+                bar(m, P(s * 3.6, s * 4.2, 1.1), P(-s * 3.2, s * 4.2, 1.35), 0.14, kRed); // barrier down
+                bar(m, P(s * 1.2, s * 4.2, 1.22), P(-s * 1.0, s * 4.2, 1.3), 0.15, kWhite);
+            }
+        } else if (k.kind == "market") { // weekly market stalls
+            for (int i = 0; i < 6; ++i) {
+                const double y = -12.5 + i * 5.0;
+                block(m, P(0, y, 0.1), d, 2.1, 1.7, at.z + 1.05, kWood);
+                block(m, P(0, y, 1.05), d, 1.9, 1.5, at.z + 1.45, i % 3 == 0 ? kGreen : i % 3 == 1 ? kOrange : kYellow); // fruit and veg
+                block(m, P(0, y, 2.45), d, 2.5, 2.1, at.z + 2.95, i % 2 ? kWhite : kRed);                                  // awning
+                for (const int sx : {-1, 1})
+                    for (const int sy : {-1, 1}) bar(m, P(sx * 1.9, y + sy * 2.3, 0), P(sx * 1.9, y + sy * 2.3, 2.6), 0.06, kSteel);
+            }
+        } else if (k.kind == "beach") { // bathing season: umbrellas and loungers in rows
+            constexpr Paint kBrolly[5] = {kBlue, kWhite, kRed, kYellow, kGreen};
+            for (int row = 0; row < 3; ++row)
+                for (int i = 0; i < 6; ++i) {
+                    const double x = -9 + row * 7.0, y = -12.5 + i * 5.0;
+                    bar(m, P(x, y, 0), P(x, y, 2.3), 0.05, kWhite);
+                    round(m, P(x, y, 2.05), 1.65, 0.06, at.z + 2.55, 10, kBrolly[(i + row) % 5]);
+                    block(m, P(x + 1.6, y, 0.18), d, 0.85, 0.32, at.z + 0.42, kWhite);
+                }
+        } else if (k.kind == "depotbus") { // dynamic depot: parked buses, wash gantry, fuel pump, workshop door
+            bus(-4.2, 0, col(kBlue), false), bus(0, 1.5, col(kBlue), false), bus(4.2, 0, kWhite, false);
+            for (const int s : {-1, 1}) block(m, P(s * 2.1, 11.5, 0), d, 0.35, 0.35, at.z + 4.6, kSteel);
+            block(m, P(0, 11.5, 4.35), d, 0.4, 2.45, at.z + 4.85, kBlue); // wash gantry
+            for (const int s : {-1, 1}) block(m, P(s * 1.75, 11.5, 0.4), d, 0.28, 0.28, at.z + 4.35, kGreen);
+            block(m, P(7.6, 8, 0.1), d, 0.55, 0.45, at.z + 1.55, kRed); // diesel pump
+            block(m, P(7.6, 8, 1.55), d, 0.5, 0.4, at.z + 1.95, kWhite);
+            round(m, P(10.6, 8, 1.1), 1.15, 1.15, at.z + 2.3, 12, kGreen); // methane tank
+            block(m, P(10.6, 8, 0.1), d, 1.3, 1.3, at.z + 1.15, kConcrete);
+            for (int i = 0; i < 3; ++i) { // electric chargers, cable plugged into the bus
+                block(m, P(-7.8, -8 + i * 8.0, 0.1), d, 0.45, 0.35, at.z + 1.7, kBlue);
+                bar(m, P(-7.8, -8 + i * 8.0, 1.5), P(-6.2, -8 + i * 8.0, 1.2), 0.07, kBlack);
+            }
+            block(m, P(9.5, -8, 0.1), d, 3.2, 2.2, at.z + 4.2, kSteel); // workshop
+            block(m, P(9.5, -8, 0.6), d, 2.9, 2.05, at.z + 3.6, kDark); // door open, one inside being maintained
+            bus(9.5, -8, kYellow, true);
+        } else if (k.kind == "ambulance") {
+            block(m, P(0, 0, 0.45), d, 3.1, 1.12, at.z + 2.75, kWhite);
+            block(m, P(0, 3.25, 0.65), d, 0.75, 1.05, at.z + 2.2, kWhite);
+            block(m, P(0, 3.95, 1.45), d, 0.28, 0.95, at.z + 2.15, kGlass);
+            block(m, P(0, -0.4, 1.55), d, 2.9, 1.14, at.z + 1.95, kOrange); // stripe
+            block(m, P(-1.14, -0.4, 2.05), d, 0.5, 0.04, at.z + 2.55, kRed), block(m, P(-1.14, -0.4, 2.22), d, 0.16, 0.04, at.z + 2.38, kRed);
+            for (const int s : {-1, 1}) block(m, P(s * 0.55, 2.6, 2.8), d, 0.35, 0.3, at.z + 3.05, kBlue); // blue lights
+            for (const double y : {2.9, -2.2})
+                for (const int s : {-1, 1}) round(m, P(s * 0.98, y, 0.45), 0.45, 0.45, at.z + 0.5, 8, kBlack);
+        } else if (k.kind == "tanker" || k.kind == "delivery") { // fuel tanker at the pumps / supermarket delivery
+            block(m, P(0, 5.6, 0.5), d, 1.1, 1.2, at.z + 3.0, k.kind == "tanker" ? kRed : kWhite);
+            block(m, P(0, 6.45, 1.95), d, 0.32, 1.08, at.z + 2.9, kGlass);
+            for (const double y : {5.5, 2.6, -4.6, -5.9})
+                for (const int s : {-1, 1}) round(m, P(s * 1.05, y, 0.5), 0.5, 0.5, at.z + 0.55, 8, kBlack);
+            if (k.kind == "tanker") {
+                round(m, P(0, -2.6, 1.05), 1.22, 1.22, at.z + 1.1, 14, kSteel);
+                block(m, P(0, -2.6, 2.15), d, 4.6, 0.5, at.z + 2.5, kRed);
+                for (int i = 0; i < 3; ++i) block(m, P(3.4, -4 + i * 3.4, 0.1), d, 0.55, 0.45, at.z + 1.55, kWhite); // pumps
+                block(m, P(3.4, -0.6, 4.6), d, 5.6, 2.6, at.z + 5.0, kRed);                                            // canopy
+                for (const double y : {-5.2, 4.0}) block(m, P(5.6, y, 0), d, 0.22, 0.22, at.z + 4.6, kSteel);
+            } else {
+                block(m, P(0, -1.6, 1.0), d, 5.6, 1.28, at.z + 3.95, kWhite);
+                block(m, P(0, -7.5, 0.25), d, 0.7, 1.2, at.z + 0.55, kSteel); // tail lift down, pallets beside it
+                for (int i = 0; i < 3; ++i) block(m, P(2.4, -6.6 + i * 1.5, 0.1), d, 0.62, 0.62, at.z + 1.15, kWood);
+            }
+        } else if (k.kind == "prune") { // municipal maintenance: pruning platform, cones, cut branches
+            block(m, P(0, 2.8, 0.45), d, 1.0, 1.05, at.z + 2.6, kOrange);
+            block(m, P(0, -1.6, 0.8), d, 3.2, 1.15, at.z + 1.7, kGreen);
+            for (const double y : {2.7, -2.6})
+                for (const int s : {-1, 1}) round(m, P(s * 0.98, y, 0.45), 0.45, 0.45, at.z + 0.5, 8, kBlack);
+            bar(m, P(0, -0.6, 1.7), P(2.8, -2.2, 6.4), 0.22, kYellow);
+            block(m, P(3.1, -2.4, 6.15), d, 0.75, 0.55, at.z + 7.15, kSteel); // basket up in the crown
+            wood(m, P(5.2, -2.6, 0), 2.6, 8.5, 7);
+            for (int i = 0; i < 5; ++i) cone(-2.4, -7 + i * 3.2);
+            block(m, P(-3.6, 3.6, 0.1), d, 1.7, 1.4, at.z + 1.0, kGreen); // cut branches
+        } else if (k.kind == "tow") { // broken AI bus, tow truck, replacement bus behind
+            bus(0, 6.5, col(kBlue), true);
+            block(m, P(0, -2.2, 0.5), d, 1.15, 1.2, at.z + 3.0, kYellow);
+            block(m, P(0, -1.35, 1.95), d, 0.32, 1.08, at.z + 2.9, kGlass);
+            block(m, P(0, -5.2, 0.7), d, 1.9, 1.15, at.z + 1.6, kDark);
+            bar(m, P(0, -4.6, 1.6), P(0, -6.8, 3.6), 0.2, kYellow), bar(m, P(0, -6.8, 3.6), P(0, -7.6, 1.2), 0.07, kDark);
+            for (const double y : {-2.3, -5.6})
+                for (const int s : {-1, 1}) round(m, P(s * 1.05, y, 0.5), 0.5, 0.5, at.z + 0.55, 8, kBlack);
+            bus(0, -16.5, kWhite, false); // the replacement
+        } else if (k.kind == "xmas") { // Christmas lights across the street and the town tree
+            for (int row = 0; row < 3; ++row) {
+                const double y = -10 + row * 10.0;
+                for (int i = 0; i < 16; ++i) {
+                    const double x0 = -7 + i * 14.0 / 16, x1 = -7 + (i + 1) * 14.0 / 16;
+                    const auto sag = [&](double x) { return 6.4 - 1.1 * (1 - (x / 7) * (x / 7)); };
+                    constexpr Paint kBulbs[4] = {kYellow, kRed, kBlue, kGreen};
+                    bar(m, P(x0, y, sag(x0)), P(x1, y, sag(x1)), 0.025, kDark);
+                    round(m, P((x0 + x1) / 2, y, sag((x0 + x1) / 2) - 0.32), 0.13, 0.13, at.z + sag((x0 + x1) / 2) - 0.1, 6, kBulbs[i % 4]);
+                }
+            }
+            round(m, P(9.5, 0, 0), 2.3, 0.25, at.z + 8.6, 12, kGreen, false); // the tree
+            round(m, P(9.5, 0, 8.6), 0.32, 0.05, at.z + 9.7, 6, kYellow);
+            for (int i = 0; i < 14; ++i) {
+                const double a = i * 2.4, z = 1.2 + i * 0.52, r = 2.15 - i * 0.13;
+                round(m, P(9.5 + std::cos(a) * r, std::sin(a) * r, z), 0.16, 0.16, at.z + z + 0.2, 6, i % 2 ? kRed : kYellow);
+            }
+        } else if (k.kind == "schoolbus") { // school run: bus at the gate, children waiting
+            bus(0, 0, kYellow, false);
+            for (int i = 0; i < 9; ++i) {
+                const double x = 3.1 + (i % 3) * 0.85, y = -3.4 + (i / 3) * 2.6 + (i % 2) * 0.5;
+                constexpr Paint kKids[5] = {kRed, kBlue, kGreen, kOrange, kYellow};
+                block(m, P(x, y, 0), d, 0.21, 0.21, at.z + 1.05, kKids[i % 5]);
+                round(m, P(x, y, 1.08), 0.17, 0.17, at.z + 1.42, 8, kSand);
+                block(m, P(x + 0.3, y, 0.35), d, 0.24, 0.16, at.z + 0.95, kDark); // backpack
+            }
+        }
+    } else if (k.kind == "accident" || k.kind == "flood" || k.kind == "fallentree" || k.kind == "tractor" || k.kind == "quarry" ||
+               k.kind == "campsite" || k.kind == "hotel" || k.kind == "station" || k.kind == "parkride" || k.kind == "ztl" || k.kind == "roundabout") {
+        const auto cone = [&](double x, double y) { round(m, P(x, y, 0), 0.32, 0.05, at.z + 0.75, 8, kOrange); };
+        const auto car = [&](double x, double y, double turn, Paint paint, bool bent) {
+            const V2d cd{std::cos(turn), std::sin(turn)};
+            block(m, P(x, y, 0.35), cd, 2.05, 0.88, at.z + 1.02, paint);
+            block(m, P(x, y - 0.15, 1.02), cd, 1.05, 0.8, at.z + 1.52, kGlass);
+            for (const double wy : {-1.35, 1.35})
+                for (const int s : {-1, 1}) round(m, P(x + s * 0.82, y + wy, 0.33), 0.33, 0.33, at.z + 0.38, 8, kBlack);
+            if (bent) block(m, P(x, y + 2.15, 0.3), cd, 0.35, 0.8, at.z + 0.85, kDark);
+        };
+        if (k.kind == "accident") { // two cars met, police and ambulance lights, cones round it
+            car(-1.1, 2.6, 0.35, kRed, true), car(1.2, -2.4, -0.5, kBlue, true);
+            for (int i = 0; i < 6; ++i) cone(-3.4 + (i % 3) * 3.4, i < 3 ? 6.5 : -6.5);
+            car(3.6, 7.8, 0.0, kWhite, false);
+            block(m, P(3.6, 7.65, 1.55), d, 0.55, 0.75, at.z + 1.85, kBlue);
+            block(m, P(-3.8, -8.2, 0.45), d, 2.6, 1.1, at.z + 2.7, kWhite); // ambulance behind
+            block(m, P(-3.8, -8.2, 1.5), d, 2.5, 1.12, at.z + 1.9, kOrange);
+            for (const int s : {-1, 1}) block(m, P(-3.8 + s * 0.55, -5.9, 2.75), d, 0.35, 0.3, at.z + 3.0, kBlue);
+        } else if (k.kind == "flood") { // flooded street: water across, barriers, a car that tried
+            quad(m, P(-7, -11, 0.16), P(7, -11, 0.16), P(7, 11, 0.16), P(-7, 11, 0.16), kBlue);
+            quad(m, P(-7, -11, 0.2), P(7, -11, 0.2), P(7, 11, 0.2), P(-7, 11, 0.2), kGlass);
+            car(0.8, 1.5, 0.22, kYellow, false);
+            for (const double y : {-12.5, 12.5}) {
+                block(m, P(0, y, 0.55), d, 0.14, 3.4, at.z + 1.2, kOrange);
+                block(m, P(0, y, 0.9), d, 0.15, 3.4, at.z + 1.05, kWhite);
+                cone(-3.2, y), cone(3.2, y);
+            }
+        } else if (k.kind == "fallentree") { // fallen tree across the road, crew cutting it
+            bar(m, P(-6.5, 0, 0.55), P(5.5, 1.8, 0.75), 0.42, kWood);
+            wood(m, P(6.8, 2.2, 0), 3.0, 4.5, 11);
+            for (int i = 0; i < 5; ++i) bar(m, P(-3 + i * 1.8, 0.5 + i * 0.3, 0.7), P(-2.2 + i * 1.8, 3.2, 2.2), 0.14, kWood);
+            for (int i = 0; i < 5; ++i) cone(-4.5 + i * 2.2, -4.6);
+            block(m, P(-5.5, -7.5, 0.45), d, 1.0, 1.05, at.z + 2.6, kOrange); // crew truck
+            block(m, P(-5.5, -11, 0.8), d, 2.2, 1.15, at.z + 1.8, kGreen);
+        } else if (k.kind == "tractor") { // tractor with trailer, slow in the farm country
+            block(m, P(0, 2.6, 0.85), d, 1.5, 1.05, at.z + 2.15, kGreen);
+            block(m, P(0, 2.2, 2.15), d, 0.95, 0.95, at.z + 3.25, kGlass);
+            for (const int s : {-1, 1}) {
+                round(m, P(s * 1.05, 1.35, 0.85), 0.85, 0.85, at.z + 0.92, 10, kBlack);
+                round(m, P(s * 0.9, 4.15, 0.5), 0.5, 0.5, at.z + 0.56, 8, kBlack);
+            }
+            block(m, P(0, -2.9, 0.75), d, 2.7, 1.25, at.z + 2.15, kWood); // trailer of hay / plants
+            for (int i = 0; i < 6; ++i) wood(m, P(-0.6 + (i % 2) * 1.2, -5 + i * 0.85, 1.9), 0.62, 1.3, static_cast<unsigned>(i + 2));
+            for (const int s : {-1, 1}) round(m, P(s * 1.1, -4.6, 0.5), 0.5, 0.5, at.z + 0.56, 8, kBlack);
+            block(m, P(0, 2.2, 3.3), d, 0.3, 0.3, at.z + 3.62, kOrange);
+        } else if (k.kind == "quarry") { // Versilia marble: white blocks, sawmill, loader, truck
+            for (int i = 0; i < 7; ++i) block(m, P(-7 + (i % 4) * 4.4, -5 + (i / 4) * 5.5, 0.1), d, 1.9, 1.35, at.z + 1.9 + (i % 3) * 0.5, kWhite);
+            for (int i = 0; i < 4; ++i) block(m, P(6.5, -6 + i * 3.4, 0.1), d, 1.5, 0.28, at.z + 2.6, kWhite); // sawn slabs standing
+            block(m, P(-2, 7.5, 0.6), d, 1.7, 1.35, at.z + 3.0, kYellow);                                      // wheel loader
+            bar(m, P(-2, 9.2, 2.6), P(-2, 12.2, 1.2), 0.35, kYellow);
+            block(m, P(-2, 12.9, 0.25), d, 0.85, 1.5, at.z + 1.25, kSteel);
+            for (const double y : {6.2, 8.9})
+                for (const int s : {-1, 1}) round(m, P(-2 + s * 1.3, y, 0.75), 0.75, 0.75, at.z + 0.82, 10, kBlack);
+            block(m, P(5.5, 8.5, 0.1), d, 4.2, 2.4, at.z + 4.6, kConcrete); // sawmill shed
+            block(m, P(5.5, 8.5, 4.6), d, 4.5, 2.7, at.z + 5.5, kSteel);
+        } else if (k.kind == "campsite") { // tents, caravans, pines
+            for (int i = 0; i < 5; ++i) {
+                const double x = -8 + (i % 3) * 7.0, y = -6 + (i / 3) * 10.0;
+                if (i % 2) {
+                    block(m, P(x, y, 0.55), d, 2.4, 1.15, at.z + 2.55, kWhite); // caravan
+                    block(m, P(x, y, 1.6), d, 2.2, 1.17, at.z + 2.1, kGlass);
+                } else {
+                    quad(m, P(x - 1.7, y - 1.6, 0), P(x + 1.7, y - 1.6, 0), P(x, y, 2.0), P(x, y, 2.0), i ? kGreen : kOrange);
+                    quad(m, P(x + 1.7, y + 1.6, 0), P(x - 1.7, y + 1.6, 0), P(x, y, 2.0), P(x, y, 2.0), i ? kGreen : kOrange);
+                }
+                wood(m, P(x + 3.4, y + 2.6, 0), 1.9, 7.5, static_cast<unsigned>(i + 4));
+            }
+        } else if (k.kind == "hotel") { // hotel / restaurant / shops: awnings, tables, sign
+            for (int i = 0; i < 4; ++i) {
+                const double y = -7.5 + i * 5.0;
+                block(m, P(-3.4, y, 2.7), d, 2.3, 1.7, at.z + 3.25, i % 2 ? kRed : kGreen); // awning
+                for (const int s : {-1, 1}) bar(m, P(-1.9, y + s * 2.1, 0), P(-1.9, y + s * 2.1, 2.8), 0.06, kSteel);
+                round(m, P(-2.6, y, 0.72), 0.55, 0.55, at.z + 0.78, 10, kWhite); // table
+                for (const int s : {-1, 1}) block(m, P(-2.6 + s * 0.95, y, 0.05), d, 0.28, 0.28, at.z + 0.62, kWood);
+            }
+            block(m, P(2.8, 0, 3.4), d, 3.6, 0.35, at.z + 4.5, kBlue); // sign
+            for (const int s : {-1, 1}) bar(m, P(2.8, s * 3.2, 0), P(2.8, s * 3.2, 3.5), 0.09, kSteel);
+        } else if (k.kind == "station") { // railway station: platform, canopy, train waiting
+            block(m, P(-3.2, 0, 0.1), d, 14, 1.9, at.z + 0.95, kConcrete);
+            block(m, P(-3.2, 0, 3.6), d, 9, 2.5, at.z + 4.05, kSteel);
+            for (const double y : {-7.5, 0, 7.5}) block(m, P(-3.2, y, 0.95), d, 0.18, 0.18, at.z + 3.6, kSteel);
+            block(m, P(2.6, 0, 0.75), d, 13.5, 1.45, at.z + 3.9, kBlue); // train
+            block(m, P(2.6, 0, 2.15), d, 13.2, 1.47, at.z + 3.15, kGlass);
+            block(m, P(2.6, 0, 1.15), d, 13.2, 1.47, at.z + 1.65, kRed);
+            for (const double y : {-11, -4, 4, 11})
+                for (const int s : {-1, 1}) round(m, P(2.6 + s * 0.75, y, 0.42), 0.42, 0.42, at.z + 0.48, 8, kBlack);
+            block(m, P(-6.4, 0, 0.1), d, 5.5, 2.2, at.z + 4.6, kBrick); // station building
+            block(m, P(-6.4, 0, 4.6), d, 5.9, 2.6, at.z + 5.7, kRed);
+        } else if (k.kind == "parkride") { // park and ride: rows of cars, bus bay, sign
+            constexpr Paint kCars[6] = {kWhite, kBlue, kRed, kSteel, kBlack, kGreen};
+            for (int row = 0; row < 3; ++row)
+                for (int i = 0; i < 5; ++i) car(-7 + row * 5.6, -10 + i * 5.0, 0.0, kCars[(i + row * 2) % 6], false);
+            round(m, P(8.6, 10.5, 0), 0.09, 0.07, at.z + 3.6, 6, kSteel);
+            block(m, P(8.6, 10.5, 2.5), d, 0.75, 0.08, at.z + 3.9, kBlue); // P sign
+        } else if (k.kind == "ztl") { // pedestrian zone / ZTL gate: camera, sign, bollards, planters
+            for (const int s : {-1, 1}) round(m, P(s * 4.6, 0, 0), 0.11, 0.09, at.z + 5.4, 6, kSteel);
+            bar(m, P(-4.6, 0, 5.3), P(4.6, 0, 5.3), 0.16, kSteel);
+            block(m, P(0, 0, 4.55), d, 0.42, 0.42, at.z + 5.25, kBlack); // camera
+            block(m, P(4.6, 0.35, 3.1), d, 0.85, 0.07, at.z + 4.25, kWhite);
+            round(m, P(4.6, 0.42, 3.45), 0.42, 0.42, at.z + 3.52, 14, kRed);
+            for (int i = 0; i < 5; ++i) round(m, P(-4 + i * 2.0, 2.6, 0), 0.16, 0.16, at.z + 0.95, 8, kSteel);
+            for (const int s : {-1, 1}) {
+                block(m, P(s * 5.6, 2.6, 0.1), d, 1.1, 0.8, at.z + 0.75, kConcrete);
+                wood(m, P(s * 5.6, 2.6, 0.6), 0.95, 2.2, 3);
+            }
+        } else if (k.kind == "roundabout") { // roundabout island / motorway junction signs
+            round(m, P(0, 0, 0.05), 6.2, 6.2, at.z + 0.32, 24, kConcrete);
+            round(m, P(0, 0, 0.32), 5.4, 4.6, at.z + 1.0, 24, kGreen, false);
+            wood(m, P(0, 0, 0.7), 2.0, 5.5, 9);
+            for (int i = 0; i < 8; ++i) {
+                const double a = i * kPi / 4;
+                cone(std::cos(a) * 6.9, std::sin(a) * 6.9);
+            }
+            for (const int s : {-1, 1}) {
+                round(m, P(s * 10.5, -8, 0), 0.1, 0.08, at.z + 4.6, 6, kSteel);
+                block(m, P(s * 10.5, -8, 3.3), d, 1.7, 0.08, at.z + 4.6, kGreen); // direction sign
+            }
+        }
+    } else if (k.kind == "people") {
+        const int type = static_cast<int>(k.size2); // 0 tourists 1 students 2 carnival 3 beach 4 queue for the next bus
+        const int n = type == 2 ? 16 : type == 4 ? 12 : 8;
+        constexpr Paint kClothes[6] = {kRed, kBlue, kGreen, kYellow, kOrange, kWhite};
+        for (int i = 0; i < n; ++i) {
+            const double x = -2.6 + (i % 4) * 1.7 + ((i * 37) % 10) * 0.07, y = -4.5 + (i / 4) * 2.9 + ((i * 53) % 10) * 0.09;
+            const double tall = type == 1 ? 1.42 : 1.72;
+            block(m, P(x, y, 0), d, 0.22, 0.22, at.z + tall - 0.38, kClothes[i % 6]);
+            round(m, P(x, y, tall - 0.34), 0.17, 0.17, at.z + tall, 8, kSand);
+            if (type == 0) { // suitcase on wheels and a hat
+                block(m, P(x + 0.52, y, 0.08), d, 0.3, 0.2, at.z + 0.78, kClothes[(i + 2) % 6]);
+                bar(m, P(x + 0.52, y, 0.78), P(x + 0.3, y, 1.05), 0.035, kDark);
+                round(m, P(x, y, tall - 0.06), 0.3, 0.3, at.z + tall + 0.02, 10, kSand);
+            } else if (type == 1) {
+                block(m, P(x + 0.32, y, 0.4), d, 0.26, 0.18, at.z + 1.05, kClothes[(i + 3) % 6]); // backpack
+            } else if (type == 2) { // carnival: mask, confetti at their feet
+                block(m, P(x - 0.19, y, tall - 0.3), d, 0.16, 0.04, at.z + tall - 0.12, kWhite);
+                for (int c = 0; c < 4; ++c) quad(m, P(x - 0.7 + c * 0.45, y - 0.8, 0.03), P(x - 0.45 + c * 0.45, y - 0.8, 0.03),
+                                                  P(x - 0.45 + c * 0.45, y - 0.55, 0.03), P(x - 0.7 + c * 0.45, y - 0.55, 0.03), kClothes[(i + c) % 6]);
+            } else if (type == 3) { // beach: towel over the shoulder, beach bag, umbrella
+                block(m, P(x + 0.3, y, 0.55), d, 0.34, 0.14, at.z + 1.45, kClothes[(i + 1) % 6]);
+                block(m, P(x - 0.5, y, 0.1), d, 0.32, 0.24, at.z + 0.62, kYellow);
+                if (i % 3 == 0) bar(m, P(x - 0.75, y, 0), P(x - 0.55, y, 2.1), 0.045, kWhite), round(m, P(x - 0.55, y, 1.9), 1.05, 0.05, at.z + 2.35, 10, kBlue);
+            }
+        }
+        if (type == 4) block(m, P(3.4, 0, 0.1), d, 0.55, 0.4, at.z + 2.6, kBlue); // the stop sign they wait under
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));

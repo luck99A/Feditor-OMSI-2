@@ -5,6 +5,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(MSVC)
+    # The code uses the standard C library (getenv, fopen, sscanf, ...) throughout;
+    # MSVC marks those deprecated in favour of its *_s variants (warning C4996).
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING)
+endif()
+
 option(OMSI_BUILD_VULKAN "Build Vulkan backend" OFF)
 set(OMSI_ULTRALIGHT_ROOT "" CACHE PATH "Ultralight SDK root (include/lib/bin)")
 

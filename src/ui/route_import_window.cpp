@@ -7,6 +7,7 @@
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/map_update.hpp"
+#include "omsi/city_events.hpp"
 #include "omsi/route_map_gen.hpp"
 #include "omsi/utf8_win32.hpp"
 #include "routegen/extend.hpp"
@@ -1144,6 +1145,8 @@ void step_what() {
     auto& o = s.opt;
     say_dim(tr_lit("Así como está anda bien. Dejá el mouse sobre cada opción para ver qué hace y cuánto pesa."));
     ImGui::SeparatorText(tr_lit("Largo y ancho del mapa"));
+    ImGui::Checkbox(tr_lit("Automático: toda el área de la línea, con todos los depósitos"), &o.auto_area);
+    tip(tr_lit("Según la línea elegida se construye sola toda el área por la que pasa: calles hasta 600 m, edificios, árboles, faroles, semáforos, las líneas cercanas como tránsito y todos los depósitos de la zona, cada uno con su parada y su grupo en la lista de buses. Tarda más y el mapa pesa más; sin marcar, manda lo de abajo."));
     ImGui::Checkbox(tr_lit("Recorrido completo"), &s.whole);
     tip(tr_lit("Genera la línea de punta a punta. Sin marcar, sólo el principio: sirve para probar rápido, porque el tiempo y el tamaño crecen con cada tile."));
     if (!s.whole) {
@@ -1233,6 +1236,24 @@ void step_map() {
     bus_combo("##bus", o.bus);
     draw_ai_source(omsi_root_for_merge(), o.ai_map, o.ai_depot);
     if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) tip(tr_lit("El bus que hace la línea en el horario y en el tránsito. Uno articulado cuesta bastantes más fps. Se puede cambiar después."));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr_lit("Año de la empresa"));
+    ImGui::SameLine(150.f);
+    ImGui::SetNextItemWidth(110.f);
+    ImGui::InputInt("##year", &o.year, 0, 0);
+    if (o.year < 0) o.year = 0;
+    tip(tr_lit("0 = la empresa de hoy. Con un año, las líneas y el depósito salen con la empresa de entonces donde se sabe: en la Versilia y Lucca, 2007 es CLAP/Lazzi (Vaibus), 2015 CTT Nord. Recorridos y horarios quedan los de hoy, porque los de entonces no están en ningún archivo."));
+    ImGui::TextUnformatted(tr_lit("Fecha del evento ciudadano"));
+    static char event_buf[16] = "";
+    if (!event_buf[0] && !o.event_date.empty()) std::snprintf(event_buf, sizeof(event_buf), "%s", o.event_date.c_str());
+    ImGui::SetNextItemWidth(120);
+    if (ImGui::InputTextWithHint("##eventdate", "30/01/2027", event_buf, sizeof(event_buf))) o.event_date = event_buf;
+    tip(tr_lit("Escribí una fecha (30/01/2027) y te dice el evento ciudadano de ese día y por dónde desviar: el Carnaval de Viareggio con los Viali a Mare cerrados, el Palio de Siena, la Luminara de Pisa, Lucca Comics, San Giovanni en Florencia."));
+    for (const auto& l : o.lines)
+        if (const auto ev = routegen::city_event_for(o.event_date, l.place + " " + l.name); ev.any()) {
+            ImGui::TextWrapped("%s: %s. Desvío: %s.", ev.name.c_str(), ev.closed.c_str(), ev.detour.c_str());
+            break;
+        }
     ImGui::Checkbox(tr_lit("Horarios reales (GTFS)"), &o.real_times);
     tip(tr_lit("Cada línea sale a la hora que publica su empresa, con días hábiles, sábados y domingos. Las que no los tienen usan la frecuencia de abajo."));
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);

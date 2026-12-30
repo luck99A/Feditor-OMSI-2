@@ -650,7 +650,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             key += bb;
             const std::string x = bb;
             body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub|coastline|grassland|heath|beach|sand|shingle|dune|bare_rock)$\"]" + x +
-                    ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery|basin|reservoir)$\"]" + x +
+                    ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|industrial|commercial|retail|construction|quarry|farmland|meadow|cemetery|basin|reservoir)$\"]" + x +
                     ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve|golf_course|beach_resort)$\"]" + x + ";node[leisure=beach_resort]" + x + ";node[natural=tree]" + x +
                     ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[tourism~\"^(camp_site|caravan_site)$\"]" + x + ";rel[type=multipolygon][tourism~\"^(camp_site|caravan_site)$\"]" + x + ";way[place=square]" + x +
                     ";node[amenity~\"^(bench|waste_basket|fountain)$\"]" + x + ";node[historic~\"^(monument|memorial)$\"]" + x +
@@ -661,12 +661,12 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                     ";rel[type=multipolygon][landuse~\"^(grass|forest)$\"]" + x + "(if:count_members()<60)" +
                     ";node[highway=crossing]" + x + ";node[crossing]" + x +
                     ";rel[type=multipolygon][leisure~\"^(park|garden|pitch|playground|common|recreation_ground)$\"]" + x +
-                    ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green)$\"]" + x +
+                    ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green|industrial|commercial|retail)$\"]" + x + "(if:count_members()<80)" +
                     ";rel[type=multipolygon][place=square]" + x + ";rel[type=multipolygon][amenity~\"^(parking|school|grave_yard)$\"]" + x +
                     ";way[railway~\"^(rail|light_rail|tram|narrow_gauge)$\"]" + x + ";node[crossing=traffic_signals]" + x +
                     ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";nw[traffic_calming]" + x + ";way[barrier=kerb]" + x +
                     ";way[\"area:highway\"=traffic_island]" + x +
-                    ";nwr[tourism=artwork]" + x + ";nw[man_made=tower]" + x + ";nw[amenity=bus_depot]" + x + ";nw[landuse=depot]" + x + ";nw[industrial~\"depot\"]" + x + ";way[depot=bus]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
+                    ";nwr[tourism=artwork]" + x + ";nw[man_made=tower]" + x + ";nw[industrial=shipyard]" + x + ";nw[industrial=logistics]" + x + ";nw[amenity~\"^(recycling|waste_transfer_station|fuel|hospital)$\"]" + x + ";nw[shop=supermarket]" + x + ";nw[tourism~\"^(hotel|camp_site|caravan_site)$\"]" + x + ";nw[amenity=restaurant]" + x + ";nw[railway=station]" + x + ";way[landuse=quarry]" + x + ";node[railway=level_crossing]" + x + ";nw[office=logistics]" + x + ";nw[shop~\"^(truck|car_repair)$\"]" + x + ";nw[amenity=bus_depot]" + x + ";nw[landuse=depot]" + x + ";nw[industrial~\"depot\"]" + x + ";way[depot=bus]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
                     ";node[shop]" + x + ";node[amenity~\"^(restaurant|cafe|bar|fast_food|pharmacy|bank|ice_cream)$\"]" + x + ";";
         }
         const auto named = [&](const char* version) {
@@ -674,7 +674,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(fn, sizeof(fn), "osm_%016zx.json", std::hash<std::string>{}(key + version));
             return cache.empty() ? fs::path{} : cache / fn;
         };
-        const fs::path file = named("v12");
+        const fs::path file = named("v13"); // (v13: the industrial areas too)
         std::string t;
         const auto read_kept = [&](const fs::path& p) {
             if (p.empty() || !fs::exists(p, ec)) return;
@@ -692,6 +692,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                 t = overpass(ask, err, &job, spare ? 1 : 3);
                 const fs::path old = [&] { // (without the towers and depots, or without the camp sites, the beaches, or the kerbs either)
                     if (stale) return file;
+                    if (const auto near_ = named("v12"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     if (const auto near_ = named("v11"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     if (const auto near_ = named("v10"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     const auto last = named("v9");

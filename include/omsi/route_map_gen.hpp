@@ -57,6 +57,9 @@ struct Options {
     int max_tiles = 0;                   // 0 = all
     bool buildings = true;
     bool fill_houses = true;             // streets with no buildings mapped: houses along them where it is built up
+    bool own_buildings = false;          // the 3D houses made here alone: no Google/Overture outlines or heights
+    bool auto_area = true;               // automatic: the whole area of the line, every nearby line and every depot in it
+    std::string event_date;              // "30/01/2027": the city events of that day, and where to detour (city_events.hpp)
     bool slim_houses = false;            // of the generated houses only the walls that can be seen from a street
     bool keep_roofs = true;              // (with slim_houses) their roofs too: seen from above, and whole shadows
     bool trees = true;
@@ -74,6 +77,7 @@ struct Options {
     bool aerial_crossings = true;        // the crossings' corners as the photo shows them
     map::ElevationProvider elevation = map::ElevationProvider::Terrarium;
     bool real_times = true;              // the departures of the agency's file, for the lines that come from one
+    int year = 0;                        // the year whose company runs the lines (0 = today's; historical_operators.hpp)
     int headway_min = 15;                // a bus every n minutes (the lines without their own)
     int first_hour = 5, last_hour = 23;
     // (a solo one: openOMSI looks up the road under every section of an articulated bus, for each of them all the time)

@@ -104,13 +104,19 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             (void)read_object_line(line, r.opt.objects);
         } else if (k == "casas") { // (not in older maps)
             s >> r.opt.slim_houses >> r.opt.keep_roofs;
+            if (int v = 0; s >> v) r.opt.own_buildings = v != 0; // (maps made before had none of it written)
         } else if (k == "calles") {
             s >> r.lib;
         } else if (k == "mapa") { // (from 1.42 on: what the map itself is made of, for its update)
             auto& o = r.whole;
             s >> o.paint >> o.textures >> o.nearby_lines >> o.max_nearby >> o.real_times >> o.headway_min >> o.first_hour >> o.last_hour >> o.max_tiles;
             if (int v = 0; s >> v) o.decor = (std::clamp)(v, 0, 2);
+            if (int v = 0; s >> v) o.auto_area = v != 0; // (maps made before had none of it written)
             r.opt.decor = o.decor;
+        } else if (k == "evento") {
+            s >> r.opt.event_date;
+        } else if (k == "anio") {
+            s >> r.whole.year;
         } else if (k == "bus") {
             r.whole.bus = line_rest(line);
         } else if (k == "trafico") {
@@ -181,6 +187,9 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         r.whole.edits = std::move(w.edits), r.whole.lines = std::move(w.lines), r.whole.gtfs_zip = std::move(w.gtfs_zip), r.whole.gtfs_more = std::move(w.gtfs_more);
         r.whole.decor = w.decor, r.whole.paint = w.paint, r.whole.textures = w.textures, r.whole.nearby_lines = w.nearby_lines, r.whole.max_nearby = w.max_nearby, r.whole.real_times = w.real_times;
         r.whole.headway_min = w.headway_min, r.whole.first_hour = w.first_hour, r.whole.last_hour = w.last_hour, r.whole.max_tiles = w.max_tiles;
+        r.whole.auto_area = w.auto_area;
+        r.whole.event_date = w.event_date;
+        r.whole.year = w.year;
         r.whole.bus = w.bus, r.whole.ai_map = w.ai_map, r.whole.ai_depot = w.ai_depot, r.whole.train = w.train, r.whole.tram = w.tram;
     }
     return origin && !r.lib.empty() && !r.edges.empty();
@@ -325,11 +334,13 @@ bool Gen::write_recipe() const {
     write_tones(o);
     o << "opciones " << opt.corridor_m << ' ' << opt.buildings << ' ' << opt.fill_houses << ' ' << opt.trees << ' ' << opt.lamps << ' ' << opt.signals << ' ' << opt.aerials << ' ' << opt.aerial_px << ' '
       << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << '\n';
-    o << "casas " << opt.slim_houses << ' ' << opt.keep_roofs << "\n";
+    o << "casas " << opt.slim_houses << ' ' << opt.keep_roofs << ' ' << opt.own_buildings << "\n";
     write_object_list(o, opt.objects);
     // (all else it was made with: to make it again, map_update.hpp)
     o << "mapa " << opt.paint << ' ' << opt.textures << ' ' << opt.nearby_lines << ' ' << opt.max_nearby << ' ' << opt.real_times << ' ' << opt.headway_min << ' ' << opt.first_hour << ' '
-      << opt.last_hour << ' ' << opt.max_tiles << ' ' << opt.decor << '\n';
+      << opt.last_hour << ' ' << opt.max_tiles << ' ' << opt.decor << ' ' << opt.auto_area << '\n';
+    if (opt.year) o << "anio " << opt.year << '\n';
+    if (!opt.event_date.empty()) o << "evento " << opt.event_date << '\n';
     o << "bus " << one_line(opt.bus) << '\n';
     if (!opt.ai_map.empty()) o << "trafico \t" << one_line(opt.ai_map) << '\t' << one_line(opt.ai_depot) << '\n';
     if (!opt.train.empty() || !opt.tram.empty()) o << "trenes \t" << one_line(opt.train) << '\t' << one_line(opt.tram) << '\n';
