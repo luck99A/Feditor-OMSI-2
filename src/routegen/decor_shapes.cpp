@@ -1005,6 +1005,44 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             const double x = -6 + ((i * 53) % 130) / 10.0, y = -13 + ((i * 71) % 260) / 10.0;
             quad(m, P(x, y, 0.05), P(x + 0.32, y, 0.05), P(x + 0.32, y + 0.22, 0.05), P(x, y + 0.22, 0.05), kCrowd[i % 6]);
         }
+    } else if (k.kind == "lago") { // Torre del Lago: pineta, lake, boats, jetty, Puccini open-air theatre
+        quad(m, P(-16, -20, 0.05), P(16, -20, 0.05), P(16, 20, 0.05), P(-16, 20, 0.05), kBlue); // the lake
+        quad(m, P(-16, -20, 0.09), P(16, -20, 0.09), P(16, 20, 0.09), P(-16, 20, 0.09), kGlass);
+        for (int i = 0; i < 14; ++i) { // umbrella pines of the pineta along the shore
+            const double x = -19.5 + (i % 2) * 2.5, y = -19 + i * 2.9;
+            bar(m, P(x, y, 0), P(x + 0.7, y, 7.5), 0.28, kWood);
+            round(m, P(x + 0.7, y, 7.3), 3.4, 1.1, at.z + 9.2, 14, kGreen, false);
+            round(m, P(x + 0.7, y, 8.6), 2.5, 0.8, at.z + 10.0, 12, kGreen, false);
+        }
+        const auto boat = [&](double x, double y, double turn, Paint paint, bool sail) {
+            const V2d cd{std::cos(turn), std::sin(turn)};
+            block(m, P(x, y, 0.12), cd, 2.6, 0.85, at.z + 0.85, paint); // hull
+            block(m, P(x, y + 2.75, 0.3), cd, 0.65, 0.5, at.z + 0.9, paint); // bow
+            block(m, P(x, y, 0.85), cd, 1.7, 0.65, at.z + 1.0, kWhite);
+            if (sail) {
+                bar(m, P(x, y + 0.4, 0.9), P(x, y + 0.4, 6.4), 0.07, kSteel);
+                quad(m, P(x, y + 0.4, 6.3), P(x, y + 0.4, 1.2), P(x, y - 2.3, 1.2), P(x, y - 2.3, 1.2), kWhite);
+                quad(m, P(x, y + 0.55, 5.6), P(x, y + 0.55, 1.2), P(x, y + 2.5, 1.2), P(x, y + 2.5, 1.2), kRed);
+            } else {
+                block(m, P(x, y - 0.4, 1.0), cd, 1.15, 0.6, at.z + 2.0, kWhite); // cabin
+                block(m, P(x, y - 0.4, 1.55), cd, 1.0, 0.62, at.z + 1.95, kGlass);
+            }
+        };
+        boat(-6, -11, 0.3, kWhite, true), boat(3, -4, -0.4, kBlue, true), boat(-2, 7, 0.15, kRed, false), boat(8, 12, -0.25, kWhite, false), boat(9, -14, 0.5, kGreen, true);
+        for (int i = 0; i < 7; ++i) block(m, P(-13.5 + i * 1.7, 2.5, 0.35), d, 0.14, 0.8, at.z + 0.55, kWood); // jetty planks
+        for (const double x : {-13.5, -9.5, -5.5})
+            for (const int s : {-1, 1}) round(m, P(x, 2.5 + s * 0.75, -0.2), 0.11, 0.11, at.z + 0.75, 6, kWood);
+        // Puccini open-air theatre on the shore: stage, backdrop, rows of seats
+        block(m, P(13.5, -3, 0.1), d, 7.5, 2.6, at.z + 1.1, kConcrete);
+        block(m, P(15.9, -3, 1.1), d, 7.5, 0.35, at.z + 7.6, kBlue);
+        block(m, P(15.9, -3, 6.9), d, 7.5, 0.4, at.z + 7.65, kYellow);
+        for (int row = 0; row < 5; ++row)
+            for (int i = 0; i < 9; ++i) block(m, P(10.6 - row * 0.95, -6.6 + i * 0.9, 0.25 + row * 0.42), d, 0.32, 0.32, at.z + 0.75 + row * 0.42, kRed);
+        for (int i = 0; i < 12; ++i) { // reeds at the water edge
+            const double y = -18 + i * 3.2;
+            bar(m, P(-15.6, y, 0), P(-15.3, y + 0.3, 1.9), 0.05, kGreen);
+            round(m, P(-15.3, y + 0.3, 1.85), 0.11, 0.11, at.z + 2.25, 6, kWood);
+        }
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
