@@ -949,6 +949,62 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         block(m, P(0, 0, 3.62), d, 0.25, 0.5, at.z + 3.95, kDark); // solar panel on top
         block(m, P(-1.55, 0, 0.55), d, 0.1, 0.55, at.z + 2.6, kBlue); // stop flag beside it
         round(m, P(-1.55, 0, 0), 0.07, 0.06, at.z + 2.7, 6, kSteel);
+    } else if (k.kind == "carro") { // Viareggio Carnival float on the Viali a Mare, tribune, masked crowd, confetti
+        const int theme = static_cast<int>(k.size2) % 3;
+        const Paint main = theme == 0 ? kRed : theme == 1 ? kBlue : kGreen;
+        const Paint second = theme == 0 ? kYellow : theme == 1 ? kOrange : kYellow;
+        block(m, P(0, 0, 0.7), d, 13, 2.6, at.z + 2.2, main); // the float base, papier-mache
+        block(m, P(0, 0, 2.2), d, 11.5, 2.3, at.z + 3.6, second);
+        for (const double y : {-4.5, 4.5})
+            for (const int s : {-1, 1}) round(m, P(s * 2.2, y, 0.7), 0.7, 0.7, at.z + 0.77, 12, kBlack);
+        // the great figure: Burlamacco-like head, hat, arms, moving parts
+        round(m, P(0, 2.5, 5.4), 2.5, 2.5, at.z + 9.6, 18, kSand);
+        round(m, P(-0.95, 4.75, 7.4), 0.42, 0.42, at.z + 8.1, 10, kWhite), round(m, P(0.95, 4.75, 7.4), 0.42, 0.42, at.z + 8.1, 10, kWhite);
+        round(m, P(-0.95, 5.1, 7.55), 0.18, 0.18, at.z + 7.95, 8, kBlack), round(m, P(0.95, 5.1, 7.55), 0.18, 0.18, at.z + 7.95, 8, kBlack);
+        round(m, P(0, 5.0, 6.6), 0.45, 0.45, at.z + 7.1, 10, kRed); // nose
+        block(m, P(0, 4.9, 5.9), d, 0.32, 1.15, at.z + 6.25, kRed); // smile
+        round(m, P(0, 2.5, 9.55), 2.7, 2.7, at.z + 9.85, 18, kRed); // hat brim
+        round(m, P(0, 2.5, 9.8), 1.75, 1.35, at.z + 12.2, 16, kWhite);
+        block(m, P(0, 2.5, 10.15), d, 0.55, 1.8, at.z + 10.75, kRed);
+        for (const int s : {-1, 1}) {
+            bar(m, P(s * 2.2, 1.5, 5.2), P(s * 5.6, 3.4, 8.2), 0.55, main); // arms raised
+            round(m, P(s * 5.9, 3.6, 8.0), 0.75, 0.75, at.z + 8.85, 10, kSand);
+        }
+        block(m, P(0, -3.5, 3.6), d, 4.5, 2.0, at.z + 7.6, second); // rear tower / second figure base
+        round(m, P(0, -3.5, 7.4), 1.55, 1.55, at.z + 10.2, 16, kSand);
+        round(m, P(0, -3.5, 10.1), 1.7, 1.7, at.z + 10.4, 16, main);
+        for (int i = 0; i < 10; ++i) { // masked figures dancing on the float
+            const double x = -2.0 + (i % 2) * 4.0, y = -5.5 + (i / 2) * 2.7;
+            block(m, P(x, y, 3.6), d, 0.24, 0.24, at.z + 5.0, i % 2 ? second : main);
+            round(m, P(x, y, 5.0), 0.2, 0.2, at.z + 5.4, 8, kWhite);
+        }
+        block(m, P(0, 8.6, 0.45), d, 1.0, 1.05, at.z + 2.5, kGreen); // tractor pulling it
+        block(m, P(0, 8.6, 2.5), d, 0.8, 0.8, at.z + 3.5, kGlass);
+        for (const int s : {-1, 1}) {
+            round(m, P(s * 0.95, 7.8, 0.8), 0.8, 0.8, at.z + 0.87, 10, kBlack);
+            round(m, P(s * 0.8, 10.1, 0.5), 0.5, 0.5, at.z + 0.56, 8, kBlack);
+        }
+        bar(m, P(0, 7.4, 0.8), P(0, 6.4, 0.9), 0.12, kDark); // tow bar
+        // tribune on the pavement, crowd in masks, barriers, confetti everywhere
+        for (int row = 0; row < 4; ++row) block(m, P(-8.6 - row * 1.15, 0, 0.25 + row * 0.62), d, 15, 0.55, at.z + 0.85 + row * 0.62, kSteel);
+        constexpr Paint kCrowd[6] = {kRed, kBlue, kGreen, kYellow, kOrange, kWhite};
+        for (int i = 0; i < 42; ++i) {
+            const bool tribune = i < 24;
+            const double x = tribune ? -8.6 - (i / 8) * 1.15 : 5.2 + (i % 3) * 1.5;
+            const double y = -8.5 + (i % 8) * 2.4 + ((i * 37) % 10) * 0.08;
+            const double z = tribune ? 0.85 + (i / 8) * 0.62 : 0;
+            block(m, P(x, y, z), d, 0.22, 0.22, at.z + z + 1.34, kCrowd[i % 6]);
+            round(m, P(x, y, z + 1.38), 0.17, 0.17, at.z + z + 1.72, 8, kWhite); // mask
+        }
+        for (int i = 0; i < 9; ++i) { // barriers along the corso
+            const double y = -12 + i * 3.0;
+            block(m, P(4.3, y, 0.55), d, 0.08, 1.45, at.z + 1.15, kSteel);
+            block(m, P(4.3, y, 0.12), d, 0.5, 0.08, at.z + 0.65, kSteel);
+        }
+        for (int i = 0; i < 60; ++i) { // confetti on the ground
+            const double x = -6 + ((i * 53) % 130) / 10.0, y = -13 + ((i * 71) % 260) / 10.0;
+            quad(m, P(x, y, 0.05), P(x + 0.32, y, 0.05), P(x + 0.32, y + 0.22, 0.05), P(x, y + 0.22, 0.05), kCrowd[i % 6]);
+        }
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
