@@ -1329,6 +1329,37 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         block(m, P(14.8, 0, 2.75), d, 5.6, 0.16, at.z + 3.2, kBlue);
         for (int i = 0; i < 7; ++i)
             block(m, P(14.8, 0, 1.3 + i * 0.2), d, 5.0, 0.16, at.z + 1.4 + i * 0.2, i % 2 ? kSteel : kWhite);
+    } else if (k.kind == "palina") { // AT stop sign like P.za D'Azeglio + yellow BUS bay marking
+        // BUS written in yellow on the road, with the dashed yellow bay line
+        for (int i = 0; i < 5; ++i)
+            quad(m, P(-7.5, -13 + i * 6.5, 0.07), P(-7.15, -13 + i * 6.5, 0.07), P(-7.15, -9.5 + i * 6.5, 0.07), P(-7.5, -9.5 + i * 6.5, 0.07), kYellow);
+        const auto letter = [&](double y, int kind) { // B=0 U=1 S=2, block letters on the asphalt
+            const double x = -5.6, w = 2.6, h = 3.6;
+            const auto seg = [&](double x0, double y0, double x1, double y1) {
+                quad(m, P(x + x0, y + y0, 0.09), P(x + x1, y + y0, 0.09), P(x + x1, y + y1, 0.09), P(x + x0, y + y1, 0.09), kYellow);
+            };
+            if (kind == 0) { seg(0, 0, 0.45, h); seg(0, h - 0.45, w, h); seg(0, h / 2 - 0.22, w - 0.3, h / 2 + 0.22); seg(0, 0, w, 0.45); seg(w - 0.45, 0, w, h); }
+            if (kind == 1) { seg(0, 0, 0.45, h); seg(w - 0.45, 0, w, h); seg(0, 0, w, 0.45); }
+            if (kind == 2) { seg(0, h - 0.45, w, h); seg(0, h / 2, 0.45, h); seg(0, h / 2 - 0.22, w, h / 2 + 0.22); seg(w - 0.45, 0, w, h / 2); seg(0, 0, w, 0.45); }
+        };
+        letter(7.5, 0), letter(3.4, 1), letter(-0.7, 2); // BUS
+        // palina: pole, big AT sign with teal header and line boxes, timetable cases below
+        round(m, P(0, 0, 0), 0.09, 0.09, at.z + 4.4, 8, kSteel);
+        block(m, P(0, 0, 2.55), d, 1.85, 0.09, at.z + 4.4, kWhite);
+        block(m, P(0, -0.06, 3.95), d, 1.7, 0.04, at.z + 4.32, kGreen); // teal header with stop name
+        block(m, P(0, -0.06, 3.58), d, 1.7, 0.04, at.z + 3.86, kGreen); // Linee urbane band
+        for (int i = 0; i < 4; ++i) // line number boxes 21 31 33 35
+            block(m, P(-0.66 + i * 0.44, -0.06, 3.08), d, 0.42, 0.04, at.z + 3.5, kGreen);
+        block(m, P(-0.66, -0.06, 2.62), d, 0.42, 0.04, at.z + 3.04, kGreen); // VBN box
+        for (int i = 1; i < 4; ++i)
+            block(m, P(-0.66 + i * 0.44, -0.06, 2.62), d, 0.42, 0.04, at.z + 3.04, kWhite);
+        block(m, P(0, -0.06, 2.62), d, 0.75, 0.04, at.z + 2.78, kBlue); // at-bus.it
+        for (int i = 0; i < 3; ++i) { // timetable cases under the sign
+            block(m, P(0, 0, 0.55 + i * 0.68), d, 0.72, 0.07, at.z + 1.18 + i * 0.68, kSteel);
+            block(m, P(0, -0.05, 0.62 + i * 0.68), d, 0.62, 0.03, at.z + 1.11 + i * 0.68, kWhite);
+            for (int r = 0; r < 4; ++r)
+                block(m, P(0, -0.07, 0.72 + i * 0.68 + r * 0.1), d, 0.5, 0.02, at.z + 0.76 + i * 0.68 + r * 0.1, kBlue);
+        }
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
