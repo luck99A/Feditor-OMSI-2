@@ -648,8 +648,9 @@ void Gen::plan_decor() {
             if (!has("croce rossa") && !has("misericordia") && !has("pubblica assistenza") && !has("anpas") && !has("volontari") &&
                 !has("croce verde") && !has("croce bianca") && !has("soccorso"))
                 continue;
+            const int who = has("croce verde") ? 1 : has("anpas") ? 2 : has("misericordia") ? 3 : has("pubblica assistenza") ? 4 : 0;
             const Turned b = box_of(a.p);
-            if (tile_order.count(tile_at(b.c))) add("volunteers", 11, 28, 0, b.c, b.d), ++placed;
+            if (tile_order.count(tile_at(b.c))) add("volunteers", 11, 28, who, b.c, b.d), ++placed;
         }
         if (placed) log::info("routegen: volunteer associations: " + std::to_string(placed));
     }
