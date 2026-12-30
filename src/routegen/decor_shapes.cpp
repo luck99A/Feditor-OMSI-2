@@ -1163,6 +1163,45 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             bar(m, P(x - 0.85, y, z), P(x, y, z + 0.3), 0.045, kWhite);
             bar(m, P(x, y, z + 0.3), P(x + 0.85, y, z), 0.045, kWhite);
         }
+    } else if (k.kind == "aeroporto") { // airport: runway, terminal, tower, a plane taking off
+        quad(m, P(-7, -34, 0.05), P(7, -34, 0.05), P(7, 34, 0.05), P(-7, 34, 0.05), kDark); // runway
+        for (int i = 0; i < 12; ++i) quad(m, P(-0.35, -32 + i * 5.8, 0.09), P(0.35, -32 + i * 5.8, 0.09), P(0.35, -29.2 + i * 5.8, 0.09), P(-0.35, -29.2 + i * 5.8, 0.09), kWhite);
+        for (int i = 0; i < 6; ++i) quad(m, P(-5.6 + i * 1.9, -33.4, 0.09), P(-4.5 + i * 1.9, -33.4, 0.09), P(-4.5 + i * 1.9, -28.5, 0.09), P(-5.6 + i * 1.9, -28.5, 0.09), kWhite); // threshold
+        for (int i = 0; i < 14; ++i)
+            for (const int s : {-1, 1}) round(m, P(s * 7.6, -32 + i * 5.0, 0.1), 0.16, 0.16, at.z + 0.42, 6, kYellow); // runway lights
+        const auto plane = [&](double x, double y, double z, double climb, Paint paint) {
+            const V2d up{0, std::cos(climb)}, fwd{0, 1};
+            (void)up; (void)fwd;
+            block(m, P(x, y, z), d, 11, 1.55, at.z + z + 3.1, kWhite); // fuselage
+            block(m, P(x, y + 11.8, z + climb * 11), d, 1.8, 1.25, at.z + z + climb * 11 + 2.7, kWhite); // nose up
+            block(m, P(x, y, z + 1.9), d, 10.2, 1.57, at.z + z + 2.45, kGlass); // windows band
+            block(m, P(x, y, z + 0.65), d, 10.2, 1.57, at.z + z + 1.25, paint); // livery stripe
+            for (const int s : {-1, 1}) {
+                quad(m, P(x + s * 1.2, y + 1.5, z + 1.5), P(x + s * 10.5, y - 2.6, z + 2.5), P(x + s * 10.5, y - 4.1, z + 2.5), P(x + s * 1.2, y - 1.6, z + 1.5), kWhite); // wing
+                round(m, P(x + s * 4.6, y + 0.4, z + 0.35), 0.95, 0.95, at.z + z + 1.55, 12, paint); // engine
+                quad(m, P(x + s * 0.7, y - 10.6, z + 2.6), P(x + s * 4.6, y - 12.4, z + 3.1), P(x + s * 4.6, y - 13.3, z + 3.1), P(x + s * 0.7, y - 12.2, z + 2.6), kWhite);
+            }
+            quad(m, P(x, y - 10.4, z + 2.9), P(x, y - 12.8, z + 8.6), P(x, y - 14.2, z + 8.6), P(x, y - 12.6, z + 2.9), paint); // tail fin
+            if (z < 2)
+                for (const double wy : {y + 8.5, y - 1.5})
+                    for (const int s : {-1, 1}) round(m, P(x + s * 0.8, wy, 0.45), 0.45, 0.45, at.z + 0.52, 8, kBlack); // gear down
+        };
+        plane(0, 6, 7.5, 0.32, kBlue);    // taking off, nose up, gear up
+        plane(0, -22, 0.4, 0.0, kRed);    // on the runway, next to go
+        block(m, P(15, -6, 0.1), d, 17, 4.2, at.z + 6.2, kWhite); // terminal
+        block(m, P(15, -6, 6.2), d, 17.6, 4.8, at.z + 7.0, kBlue);
+        block(m, P(10.7, -6, 1.2), d, 15.5, 0.14, at.z + 5.4, kGlass);
+        for (int i = 0; i < 4; ++i) block(m, P(11.8, -12.5 + i * 4.4, 2.6), d, 0.5, 1.6, at.z + 3.4, kSteel); // jet bridges
+        round(m, P(17.5, 10, 0), 1.5, 1.1, at.z + 15.5, 12, kWhite); // control tower
+        round(m, P(17.5, 10, 15.5), 2.3, 2.3, at.z + 17.6, 14, kGlass);
+        round(m, P(17.5, 10, 17.6), 2.5, 0.25, at.z + 18.3, 14, kBlue);
+        bar(m, P(17.5, 10, 18.3), P(17.5, 10, 20.6), 0.07, kSteel);
+        block(m, P(13, 12, 0.1), d, 5.5, 2.6, at.z + 4.4, kSteel); // hangar
+        block(m, P(10.35, 12, 0.4), d, 4.8, 0.12, at.z + 4.1, kDark);
+        for (int i = 0; i < 5; ++i) { // luggage carts and a fuel truck on the apron
+            block(m, P(9.5, -14 + i * 3.4, 0.35), d, 1.15, 0.8, at.z + 1.35, kWhite);
+            block(m, P(9.5, -14 + i * 3.4, 1.35), d, 1.0, 0.7, at.z + 1.95, i % 2 ? kRed : kBlue);
+        }
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
