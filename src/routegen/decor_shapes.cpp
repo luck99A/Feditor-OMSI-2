@@ -1403,6 +1403,42 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             for (const double y : {4.5, 8.5}) bar(m, P(x, y, 0), P(x, y, 2.9), 0.06, kSteel);
         quad(m, P(-0.9, 4.1, 2.9), P(2.9, 4.1, 2.9), P(1.0, 6.5, 4.1), P(1.0, 6.5, 4.1), kWhite);
         quad(m, P(-0.9, 8.9, 2.9), P(2.9, 8.9, 2.9), P(1.0, 6.5, 4.1), P(1.0, 6.5, 4.1), kWhite);
+    } else if (k.kind == "bikesharing") { // Viareggio bike sharing from Luciano's photo
+        quad(m, P(-2.2, -6.5, 0.05), P(2.2, -6.5, 0.05), P(2.2, 6.5, 0.05), P(-2.2, 6.5, 0.05), kDark);
+        const auto bici = [&](double y) { // white sharing bike, blue mudguard and basket
+            for (const double wy : {y - 0.62, y + 0.62}) {
+                round(m, P(0, wy, 0.34), 0.34, 0.05, at.z + 0.4, 14, kBlack);
+                round(m, P(0, wy, 0.34), 0.26, 0.06, at.z + 0.4, 14, kSteel);
+            }
+            bar(m, P(0, y - 0.62, 0.38), P(0, y + 0.05, 0.95), 0.045, kWhite);
+            bar(m, P(0, y + 0.62, 0.38), P(0, y + 0.05, 0.95), 0.045, kWhite);
+            bar(m, P(0, y + 0.05, 0.95), P(0, y - 0.35, 1.02), 0.045, kWhite);
+            bar(m, P(0, y - 0.35, 1.02), P(0, y - 0.62, 0.38), 0.04, kWhite);
+            block(m, P(0, y - 0.42, 1.02), d, 0.34, 0.16, at.z + 1.14, kBlack); // saddle
+            bar(m, P(-0.3, y + 0.58, 1.08), P(0.3, y + 0.58, 1.08), 0.035, kBlack); // handlebar
+            block(m, P(0, y + 0.78, 0.72), d, 0.34, 0.42, at.z + 1.02, kBlue); // front basket
+            quad(m, P(-0.16, y - 0.95, 0.55), P(0.16, y - 0.95, 0.55), P(0.16, y - 0.25, 0.95), P(-0.16, y - 0.25, 0.95), kBlue); // rear mudguard
+        };
+        for (int i = 0; i < 8; ++i) { // docking posts, white with blue band
+            const double y = -5.6 + i * 1.6;
+            block(m, P(1.15, y, 0), d, 0.34, 0.3, at.z + 1.12, kWhite);
+            block(m, P(0.98, y, 0.15), d, 0.3, 0.04, at.z + 0.95, kBlue);
+            block(m, P(1.15, y, 1.12), d, 0.3, 0.26, at.z + 1.24, kDark);
+            if (i == 1 || i == 3 || i == 6) bici(y - 0.1);
+        }
+        // totem with the blue V
+        block(m, P(0.4, 7.6, 0), d, 0.85, 0.22, at.z + 2.9, kWhite);
+        block(m, P(0.4, 7.47, 2.05), d, 0.7, 0.04, at.z + 2.82, kBlue);
+        round(m, P(0.4, 7.44, 2.32), 0.26, 0.03, at.z + 2.72, 14, kWhite);
+        block(m, P(0.4, 7.47, 1.55), d, 0.7, 0.04, at.z + 1.95, kBlue);
+        for (int i = 0; i < 4; ++i) block(m, P(0.4, 7.47, 0.55 + i * 0.24), d, 0.6, 0.04, at.z + 0.68 + i * 0.24, kSteel);
+        block(m, P(0.4, 7.47, 0.05), d, 0.7, 0.04, at.z + 0.5, kBlue);
+        // zebra crossing beside the station
+        for (int i = 0; i < 6; ++i)
+            quad(m, P(-9.5, -3.2 + i * 1.3, 0.06), P(-3.4, -3.2 + i * 1.3, 0.06), P(-3.4, -2.55 + i * 1.3, 0.06), P(-9.5, -2.55 + i * 1.3, 0.06), kWhite);
+        round(m, P(-3.2, 4.6, 0), 0.07, 0.07, at.z + 3.0, 6, kSteel); // crossing sign
+        block(m, P(-3.2, 4.6, 2.1), d, 0.9, 0.07, at.z + 3.0, kBlue);
+        block(m, P(-3.2, 4.54, 2.32), d, 0.5, 0.04, at.z + 2.82, kWhite);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
