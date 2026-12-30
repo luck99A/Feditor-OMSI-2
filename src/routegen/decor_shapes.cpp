@@ -1360,6 +1360,49 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             for (int r = 0; r < 4; ++r)
                 block(m, P(0, -0.07, 0.72 + i * 0.68 + r * 0.1), d, 0.5, 0.02, at.z + 0.76 + i * 0.68 + r * 0.1, kBlue);
         }
+    } else if (k.kind == "odeon") { // Viareggio seafront from Luciano's photo: Cinema Odeon, Bar Italia, palms, shops
+        block(m, P(6, -4, 0.1), d, 22, 7, at.z + 8.2, kWhite); // Odeon white block
+        block(m, P(9.5, -4, 8.2), d, 15, 5.2, at.z + 12.6, kConcrete); // old hall behind, weathered
+        quad(m, P(6.9, -11.5, 12.6), P(12.1, -11.5, 12.6), P(9.5, -11.5, 14.6), P(9.5, -11.5, 14.6), kConcrete);
+        for (int i = 0; i < 7; ++i) block(m, P(2.42, -12.5 + i * 2.85, 5.6), d, 2.2, 0.12, at.z + 7.4, kGlass); // upper windows
+        block(m, P(2.42, -9, 6.55), d, 1.7, 0.13, at.z + 7.05, kYellow); // ESTOCK signs
+        block(m, P(2.42, -3.4, 6.55), d, 1.7, 0.13, at.z + 7.05, kYellow);
+        block(m, P(2.35, -4, 4.55), d, 9.5, 0.18, at.z + 5.35, kYellow); // ODEON sign band
+        for (int i = 0; i < 5; ++i) block(m, P(2.22, -7.6 + i * 1.8, 4.72), d, 1.05, 0.06, at.z + 5.2, kBlue);
+        block(m, P(2.42, -4, 0.25), d, 17, 0.14, at.z + 4.4, kDark); // dark cinema entrance
+        for (int i = 0; i < 8; ++i) bar(m, P(2.3, -11.5 + i * 2.15, 4.4), P(2.3, -11.5 + i * 2.15, 2.9), 0.035, kWhite); // icicle lights
+        // Liberty building beside it: green tiled roof, arched windows, shops
+        block(m, P(6, 13.5, 0.1), d, 13, 7, at.z + 8.6, kSand);
+        block(m, P(6, 13.5, 8.6), d, 14, 8, at.z + 9.3, kGreen);
+        quad(m, P(2.2, 6.8, 9.3), P(9.8, 6.8, 9.3), P(6, 6.8, 11.6), P(6, 6.8, 11.6), kGreen);
+        for (int i = 0; i < 4; ++i) {
+            block(m, P(2.42, 9.2 + i * 2.9, 5.4), d, 2.0, 0.12, at.z + 7.9, kGlass);
+            round(m, P(2.42, 9.2 + i * 2.9, 7.9), 1.0, 0.12, at.z + 8.45, 10, kGlass);
+            block(m, P(2.42, 9.2 + i * 2.9, 0.4), d, 2.3, 0.14, at.z + 4.2, kDark); // shopfronts
+            block(m, P(2.35, 9.2 + i * 2.9, 4.25), d, 2.5, 0.16, at.z + 4.75, kGreen);
+        }
+        // Bar Italia with umbrellas on the left
+        block(m, P(5, -19.5, 0.1), d, 9, 6, at.z + 6.4, kWhite);
+        block(m, P(5, -19.5, 6.4), d, 9.6, 6.6, at.z + 7.1, kRed);
+        block(m, P(1.95, -19.5, 3.3), d, 5.5, 0.14, at.z + 4.15, kRed);
+        for (int i = 0; i < 3; ++i) {
+            round(m, P(-1.5, -22 + i * 3.2, 2.35), 1.7, 0.25, at.z + 2.75, 12, i == 1 ? kRed : kSand);
+            bar(m, P(-1.5, -22 + i * 3.2, 0), P(-1.5, -22 + i * 3.2, 2.5), 0.05, kSteel);
+            block(m, P(-1.5, -22 + i * 3.2, 0.55), d, 0.9, 0.9, at.z + 0.85, kWhite);
+        }
+        // palms along the seafront
+        for (const double y : {-16.0, 2.0, 20.0}) {
+            bar(m, P(-3.5, y, 0), P(-3.1, y, 8.6), 0.22, kWood);
+            for (int i = 0; i < 8; ++i) {
+                const double a = i * 0.785;
+                bar(m, P(-3.1, y, 8.6), P(-3.1 + 2.6 * std::cos(a), y + 2.6 * std::sin(a), 7.7), 0.09, kGreen);
+            }
+        }
+        // white gazebo tent in front of the shops
+        for (const double x : {-0.5, 2.5})
+            for (const double y : {4.5, 8.5}) bar(m, P(x, y, 0), P(x, y, 2.9), 0.06, kSteel);
+        quad(m, P(-0.9, 4.1, 2.9), P(2.9, 4.1, 2.9), P(1.0, 6.5, 4.1), P(1.0, 6.5, 4.1), kWhite);
+        quad(m, P(-0.9, 8.9, 2.9), P(2.9, 8.9, 2.9), P(1.0, 6.5, 4.1), P(1.0, 6.5, 4.1), kWhite);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
