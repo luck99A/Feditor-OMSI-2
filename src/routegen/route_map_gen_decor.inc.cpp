@@ -638,13 +638,29 @@ void Gen::plan_decor() {
         }
         if (placed) log::info("routegen: dynamic passengers at " + std::to_string(placed) + " stops");
     }
+    { // volunteer associations: Croce Rossa, Misericordia, Pubblica Assistenza, yellow yard with ambulances
+        int placed = 0;
+        for (const auto& a : areas) {
+            if (!a.tags) continue;
+            std::string name = tag(*a.tags, "name") + " " + tag(*a.tags, "operator") + " " + tag(*a.tags, "office") + " " + tag(*a.tags, "amenity");
+            for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const auto has = [&](const char* w) { return name.find(w) != std::string::npos; };
+            if (!has("croce rossa") && !has("misericordia") && !has("pubblica assistenza") && !has("anpas") && !has("volontari") &&
+                !has("croce verde") && !has("croce bianca") && !has("soccorso"))
+                continue;
+            const Turned b = box_of(a.p);
+            if (tile_order.count(tile_at(b.c))) add("volunteers", 11, 28, 0, b.c, b.d), ++placed;
+        }
+        if (placed) log::info("routegen: volunteer associations: " + std::to_string(placed));
+    }
     std::map<TileKey, std::vector<Seen>> far_marks;
     const auto free_for = [&](const Seen& s) {
         if (s.m.kind == "spire" || s.m.kind == "dome" || s.m.kind == "minaret" || s.m.kind == "canopy" || s.m.kind == "arch" || s.m.kind == "ship" || s.m.kind == "boatload" || s.m.kind == "truck" || s.m.kind == "waste" || s.m.kind == "festa" || s.m.kind == "roadwork" || s.m.kind == "crossing" || s.m.kind == "market" || s.m.kind == "beach" ||
                s.m.kind == "depotbus" || s.m.kind == "ambulance" || s.m.kind == "tanker" || s.m.kind == "delivery" || s.m.kind == "prune" ||
                s.m.kind == "tow" || s.m.kind == "xmas" || s.m.kind == "schoolbus" || s.m.kind == "accident" || s.m.kind == "flood" ||
                s.m.kind == "fallentree" || s.m.kind == "tractor" || s.m.kind == "quarry" || s.m.kind == "campsite" || s.m.kind == "hotel" ||
-               s.m.kind == "station" || s.m.kind == "parkride" || s.m.kind == "ztl" || s.m.kind == "roundabout" || s.m.kind == "people")
+               s.m.kind == "station" || s.m.kind == "parkride" || s.m.kind == "ztl" || s.m.kind == "roundabout" || s.m.kind == "people" ||
+               s.m.kind == "volunteers")
             return true;
         const double foot = s.m.kind == "portcrane" ? 13 : s.m.kind == "pylon" ? s.m.high * 0.09 : s.m.kind == "wheel" ? 5 : s.m.size > 0 ? s.m.size / 2 : (std::max)(0.8, s.m.high * 0.07);
         return road_gap(s.p) > foot + 0.4 && area_at(s.p, s.m.kind == "chimney" || s.m.kind == "silo" || s.m.kind == "tank" || s.m.kind == "watertower" || s.m.kind == "lighthouse" || s.m.kind == "obelisk" ? 0u : 0x1u) < 0;

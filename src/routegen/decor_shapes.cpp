@@ -811,6 +811,37 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
             }
         }
         if (type == 4) block(m, P(3.4, 0, 0.1), d, 0.55, 0.4, at.z + 2.6, kBlue); // the stop sign they wait under
+    } else if (k.kind == "volunteers") { // Croce Rossa / Misericordia / Pubblica Assistenza: yellow yard, ambulances, volunteers
+        quad(m, P(-11, -14, 0.06), P(11, -14, 0.06), P(11, 14, 0.06), P(-11, 14, 0.06), kYellow); // the yellow zone
+        quad(m, P(-10.2, -13.2, 0.09), P(10.2, -13.2, 0.09), P(10.2, 13.2, 0.09), P(-10.2, 13.2, 0.09), kConcrete);
+        block(m, P(-6.5, 0, 0.1), d, 11, 3.4, at.z + 5.2, kWhite); // headquarters
+        block(m, P(-6.5, 0, 5.2), d, 11.4, 3.8, at.z + 6.1, kRed);
+        block(m, P(-2.95, 0, 3.1), d, 1.5, 0.1, at.z + 4.6, kRed); // the cross on the front
+        block(m, P(-2.95, 0, 3.55), d, 0.55, 0.1, at.z + 4.15, kWhite);
+        block(m, P(-2.95, 0, 3.55), d, 1.5, 0.11, at.z + 4.0, kRed);
+        for (const double y : {-8.0, 0.0, 8.0}) block(m, P(-2.9, y, 0.2), d, 3.4, 0.12, at.z + 3.9, kDark); // ambulance bay doors
+        for (int i = 0; i < 3; ++i) { // ambulances in a row, ready to go
+            const double x = 4.6, y = -8.5 + i * 8.5;
+            block(m, P(x, y, 0.45), d, 3.1, 1.12, at.z + 2.75, kWhite);
+            block(m, P(x, y + 3.25, 0.65), d, 0.75, 1.05, at.z + 2.2, kWhite);
+            block(m, P(x, y + 3.95, 1.45), d, 0.28, 0.95, at.z + 2.15, kGlass);
+            block(m, P(x, y - 0.4, 1.55), d, 2.9, 1.14, at.z + 1.95, kOrange);
+            block(m, P(x - 1.14, y - 0.4, 2.05), d, 0.5, 0.04, at.z + 2.55, kRed);
+            block(m, P(x - 1.14, y - 0.4, 2.22), d, 0.16, 0.04, at.z + 2.38, kRed);
+            for (const int s : {-1, 1}) block(m, P(x + s * 0.55, y + 2.6, 2.8), d, 0.35, 0.3, at.z + 3.05, kBlue);
+            for (const double wy : {y + 2.9, y - 2.2})
+                for (const int s : {-1, 1}) round(m, P(x + s * 0.98, wy, 0.45), 0.45, 0.45, at.z + 0.5, 8, kBlack);
+        }
+        for (int i = 0; i < 6; ++i) { // volunteers in orange, by the ambulances
+            const double x = 1.2 + (i % 2) * 1.4, y = -10 + i * 3.8;
+            block(m, P(x, y, 0), d, 0.22, 0.22, at.z + 1.34, kOrange);
+            block(m, P(x, y, 0.75), d, 0.24, 0.24, at.z + 0.92, kYellow); // hi-vis band
+            round(m, P(x, y, 1.38), 0.17, 0.17, at.z + 1.72, 8, kSand);
+            round(m, P(x, y, 1.66), 0.21, 0.21, at.z + 1.8, 8, kOrange); // cap
+        }
+        round(m, P(9.8, 12.5, 0), 0.09, 0.07, at.z + 4.2, 6, kSteel); // flag pole with the cross flag
+        block(m, P(9.8, 11.6, 3.35), d, 0.85, 0.05, at.z + 4.15, kWhite);
+        block(m, P(9.8, 11.6, 3.6), d, 0.5, 0.06, at.z + 3.9, kRed);
     } else if (k.kind == "canopy") { // a filling station's, a station's: on its four posts
         const double a = k.size / 2, b = k.size2 / 2;
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
