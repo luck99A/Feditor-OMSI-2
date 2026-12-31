@@ -925,7 +925,7 @@ diff --git a/src/routegen/route_map_gen_build.inc.cpp b/src/routegen/route_map_g
 +            const bool depot=auto_bus_depot(tags);
 +            if ((!depot && !auto_industrial(tags)) || points.empty()) return;
 +            V2d c{};for(auto p:points)c=c+p;c=c*(1./points.size());
-+            double distance=0;auto near=closest_route_point(lines,c,distance);
++            double distance=0;auto nearest_route_point=closest_route_point(lines,c,distance);
 +            double radius=300;for(auto p:points)radius=(std::max)(radius,len(p-c)+150);
 +            if(distance>opt.auto_site_radius || radius>2000) return;
 +            std::string kind=auto_site_kind(tags);
@@ -936,7 +936,7 @@ diff --git a/src/routegen/route_map_gen_build.inc.cpp b/src/routegen/route_map_g
 +            std::string name=tag(tags,"name");if(name.empty())name=tag(tags,"operator");
 +            sites.push_back({c,radius,name,depot,kind,closed_site(points)?points:std::vector<V2d>{}});
 +            circle(c,radius);
-+            sample_area_segment(near,c,100,[&](V2d p){circle(p,400);});
++            sample_area_segment(nearest_route_point,c,100,[&](V2d p){circle(p,400);});
 +        };
 +        for(const auto& [id,n]:site_data.nodes) if(!n.tags.empty())add_site(n.tags,{fr.to_plane(n.lat,n.lon)});
 +        const auto points_of=[&](const OWay& w){std::vector<V2d> p;for(auto id:w.nodes)if(auto n=site_data.nodes.find(id);n!=site_data.nodes.end())p.push_back(fr.to_plane(n->second.lat,n->second.lon));return p;};
