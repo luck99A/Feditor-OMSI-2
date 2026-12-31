@@ -79,6 +79,34 @@ try {
     if (!$release) { throw 'Pacchetto originale non creato.' }
     $stage = Join-Path $WorkDir ('release-stage-' + [Guid]::NewGuid().ToString('N'))
     Expand-Archive -LiteralPath $release.FullName -DestinationPath $stage
+    # Some archive layouts contain a single version directory. Use the actual release root.
+    if (!(Test-Path -LiteralPath (Join-Path $stage 'LICENSE'))) {
+        $roots = @(Get-ChildItem -LiteralPath $stage -Directory | Where-Object {
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'LICENSE')) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'tools'))
+        })
+        if ($roots.Count -eq 1) { $stage = $roots[0].FullName }
+    }
+    # The compiler produced the editor in build/Release. Preserve its exact binaries
+    # even if upstream packaging/extraction omitted a root-level executable or DLL.
+    $buildRelease = Join-Path $src 'build\Release'
+    $rootBinaries = @(Get-ChildItem -LiteralPath $buildRelease -File | Where-Object {
+        ($_.Extension -in '.exe','.dll') -and ($_.Name -notlike 'sl.*.dll') -and
+        ($_.Name -notlike 'nvngx*') -and ($_.Name -notlike '*.locked_*') -and
+        ($_.Name -notlike '*_test.exe') -and ($_.Name -notlike '*_sim.exe')
+    })
+    foreach ($binary in $rootBinaries) {
+        Copy-Item -LiteralPath $binary.FullName -Destination (Join-Path $stage $binary.Name) -Force
+    }
+    # Explicitly retain the tested historical helper with its bundled runtime.
+    $historyStage = Join-Path $stage 'tools\historical\history_fetch'
+    New-Item -ItemType Directory -Force -Path $historyStage | Out-Null
+    Copy-Item (Join-Path (Split-Path $helper) '*') -Destination $historyStage -Recurse -Force
+    Write-Host ('Package root: ' + $stage)
+    Get-ChildItem -LiteralPath $stage | Select-Object Name,Length | Format-Table -AutoSize | Out-Host
+    foreach ($required in @('LICENSE','NOTICE.md','assets','tools\spline_creator\spline_creator.exe','tools\map_dependency_scanner\f4_pack_scan\f4_pack_scan.exe','amd_fidelityfx_dx12.dll','third_party\fsr31\LICENSE.txt','third_party\fsr1\license.txt','msvcp140.dll','vcruntime140.dll')) {
+        if (!(Test-Path -LiteralPath (Join-Path $stage $required))) { throw "Manca nel pacchetto upstream: $required" }
+    }
     foreach ($f in @('AVVIA_FEDITOR_STORICO.bat','AVVIA_FEDITOR_STORICO.ps1','LEGGIMI.txt','historical-v1.44-R10.patch')) {
         Copy-Item (Join-Path $PSScriptRoot $f) $stage
     }
